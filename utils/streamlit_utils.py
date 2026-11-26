@@ -30,6 +30,7 @@ CREATE_PAGE = "app_pages/2_Create.py"
 MAP_PAGE = "app_pages/3_Map.py"
 USER_PAGE = "app_pages/4_User.py"
 OWNED_GAMES_PAGE = "app_pages/5_Owned_Games.py"
+EVENTS_PAGE = "app_pages/6_Events.py"
 
 HELP_TEXT = "Expanding the sidebar on the left ◀️ you can navigate among pages:\n\n"\
 "- **📜 Tables by ...**: view the table propositions, join, leave or edit them\n"\
@@ -38,7 +39,8 @@ HELP_TEXT = "Expanding the sidebar on the left ◀️ you can navigate among pag
 "   - **Table**: view the table propositions as a table\n"\
 " - **➕ Create**: create a new table proposition\n"\
 " - **🗺️ Map**: view where the main location is and what is around there for food and drinks\n"\
-" - **👦🏻 User**: view the user profile (name, surname, username...) and manage locations\n\n"\
+" - **👦🏻 User**: view the user profile (name, surname, username...) and manage locations\n"\
+" - **📅 Calendar**: view upcoming events\n\n"\
 "NB: *you have to set a **username** into the **\"User\"** page to join, create or edit tables*"\
 
 CUSTOM_TEXT_WITH_LABEL_AND_SIZE = "<p style='font-size:{size}px;color:{color}'>{label}</p>"
@@ -66,6 +68,8 @@ BOUNCE_SIDEBAR_ICON = r"""
 """
 
 SPACE_BETWEEN_VERTICAL_COMPONENTS: Literal["xxsmall", "xsmall", "small", "medium", "large", "xlarge", "xxlarge"] = "xsmall"
+
+DEFAULT_EVENT_UPCOMING_DAYS_AHEAD = 360  # days ahead to fetch upcoming events
 
 
 sql_manager = SQLManager()
@@ -157,7 +161,7 @@ def st_write(label: str, size: int = 12, color: str = "auto") -> None:
     txt = CUSTOM_TEXT_WITH_LABEL_AND_SIZE.format(label=label, size=size, color=color)
     st.write(txt, unsafe_allow_html=True)
 
-def str_to_bool(s: str) -> bool:
+def str_to_bool(s: str| None) -> bool:
     """
     Convert a string to a boolean
     :param s: the string to convert
@@ -401,3 +405,28 @@ def create_user_info(user: JoinedPlayerOrProposer, table_id, label=None, icon=No
                     st.write(f":blue[**Telegram**]: {user.telegram_username}", unsafe_allow_html=True)
                 else:
                     st.write("*Login to see user details*")
+
+def get_time_slot_label_from_time(time: str|datetime.time) -> str:
+    """Return the time slot label (Morning, Afternoon, Evening, Night) based on the given time."""
+    if isinstance(time, str):
+        time = datetime.datetime.strptime(time, "%H:%M").time()
+    if time < datetime.time(8, 0):
+        return "Early Morning"
+    elif time < datetime.time(14, 0):
+        return "Morning"
+    elif time < datetime.time(18, 0):
+        return "Afternoon"
+    elif time < datetime.time(21, 0):
+        return "Evening"
+    else:
+        return "Night"
+
+@st.cache_data(ttl=60 * 60)  # cache for 1 hour
+def get_upcoming_events() -> list[dict]:
+    """Return a list of upcoming events (dicts) from the database, optionally exploding multi-day events."""
+    return sql_manager.get_upcoming_events(days_ahead=DEFAULT_EVENT_UPCOMING_DAYS_AHEAD, explode_days=False)
+
+@st.cache_data(ttl=60 * 60)  # cache for 1 hour
+def get_upcoming_events_exploded() -> list[dict]:
+    """Return a list of upcoming events (dicts) from the database, exploding multi-day events into individual days."""
+    return sql_manager.get_upcoming_events(days_ahead=DEFAULT_EVENT_UPCOMING_DAYS_AHEAD, explode_days=True)

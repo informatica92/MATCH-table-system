@@ -1,10 +1,20 @@
 import streamlit as st
-from datetime import datetime
+from datetime import datetime, timedelta
 import os
 
 import utils.streamlit_utils as stu
 from utils.bgg_manager import search_bgg_games, get_bgg_game_info, get_bgg_url
 from utils.table_system_location import get_default_location
+
+DEFAULT_TIME_SLOTS = ["09:00", "14:00", "18:00", "22:00"]
+INHERITED_FROM_LABEL = " (inherited from event)"
+
+
+def format_event_option(event_to_format):
+    if event_to_format["start_date"] == event_to_format["end_date"]:
+        return f"{event_to_format['title']} ({event_to_format['start_date']}) @ {event_to_format['location_alias'] or 'Unknown'}"
+    else:
+        return f"{event_to_format['title']} ({event_to_format['start_date']} → {event_to_format['end_date']}) @ {event_to_format['location_alias'] or 'Unknown'}"
 
 # redirect to "User" page if username is not set
 stu.redirect_to_user_page_if_username_not_set()
@@ -13,40 +23,59 @@ stu.add_title_text(st, frmt="{title}")
 
 st.header("➕ New Proposition", wrap=False)
 
-game_name = st.text_input("✍🏻 Search for Game Name")
-stu.st_write("Write a game name in the above text box and press ENTER. The matching games from BGG will appear here:")
-bgg_game_id = None
+with st.container(border=True, gap="xxsmall"):
+    game_name = st.text_input("✍🏻 Search for Game Name")
+    stu.st_write("Write a game name in the above text box and press ENTER. The matching games from BGG will appear here:")
+    bgg_game_id = None
 
-try:
-    matching_games = search_bgg_games(game_name)
-except AttributeError as e:
-    st.error(f"Error searching for games: {e}")
-    matching_games = []
+    try:
+        matching_games = search_bgg_games(game_name)
+    except AttributeError as e:
+        st.error(f"Error searching for games: {e}")
+        matching_games = []
 
-selected_game = st.selectbox(":material/checklist_rtl: Select the matching game", matching_games, format_func=lambda x: x[1])
-stu.st_write("Now, select the matching game from BGG for auto detecting information like the board game image")
-if selected_game:
-    bgg_game_id = selected_game[0]
+    selected_game = st.selectbox(":material/checklist_rtl: Select the matching game", matching_games, format_func=lambda x: x[1])
+    stu.st_write("Now, select the matching game from BGG for auto detecting information like the board game image")
+    if selected_game:
+        bgg_game_id = selected_game[0]
 
-image_url, game_description, categories, mechanics, available_expansions = None, None, [], [], []
-if bgg_game_id:
-    image_url, game_description, categories, mechanics, available_expansions, _ = get_bgg_game_info(bgg_game_id)
-    col1, col2 = st.columns([1, 4])
-    col1.image(image_url or stu.DEFAULT_IMAGE_URL, width='stretch')
-    col2.caption(f"**Description**: {game_description[:300]}...")
-    with col2:
-        stu.st_write(f"<b>BGG URL</b>: <a href='{get_bgg_url(bgg_game_id)}'>{get_bgg_url(bgg_game_id)}</a>")
-        stu.st_write(f"<b>Categories:</b> {', '.join(categories)}<br><b>Mechanics:</b> {', '.join(mechanics)}")
+    image_url, game_description, categories, mechanics, available_expansions = None, None, [], [], []
+    if bgg_game_id:
+        image_url, game_description, categories, mechanics, available_expansions, _ = get_bgg_game_info(bgg_game_id)
+        col1, col2 = st.columns([1, 4])
+        col1.image(image_url or stu.DEFAULT_IMAGE_URL, width='stretch')
+        col2.caption(f"**Description**: {game_description[:300]}...")
+        with col2:
+            stu.st_write(f"<b>BGG URL</b>: <a href='{get_bgg_url(bgg_game_id)}'>{get_bgg_url(bgg_game_id)}</a>")
+            stu.st_write(f"<b>Categories:</b> {', '.join(categories)}<br><b>Mechanics:</b> {', '.join(mechanics)}")
 
 if st.session_state.user.is_admin:
     # Selection of the Proposition Type
-    st.divider()
+    with st.container(border=True, horizontal=True, gap="xxsmall"):
+        st.selectbox(
+            "🤌🏻 Proposition Type",
+            options=stu.get_table_proposition_types(as_list_of_dicts=True),
+            key="proposition_type",
+            format_func=lambda x: x["value"]
+        )
 
-    st.selectbox("🤌🏻 Proposition Type", options=stu.get_table_proposition_types(as_list_of_dicts=True), key="proposition_type", format_func=lambda x: x["value"])
+events = {e["id"]: e for e in stu.sql_manager.get_upcoming_events()}
+with st.container(border=True, horizontal=False, gap="xxsmall"):
+    use_event = st.toggle("Use an event", key="use_events_dates", value=bool(events), disabled=not events)
+    if not events:
+        st.warning("No upcoming events found. You can create an event in the Events page")
 
-    st.divider()
+    # the event selector must stay outside the form: changing it must rerun the page to update date, time slots and location
+    selected_event = None
+    if use_event and events:
+        event_id = st.selectbox("Event", options=list(events), key="selected_event_id", label_visibility="collapsed", format_func=lambda i: format_event_option(events[i]))
+        selected_event = events[event_id]
+    stu.st_write(
+        "Selecting one of the upcoming events will automatically set the <b>date</b>, <b>location</b> and available <b>time slots</b> for this proposition.",
+        color="gray"
+    )
 
-with st.form(key="create_new_proposition_form", border=False):
+with st.form(key="create_new_proposition_form", border=True):
 
     # expansions selector
     expansions_to_adopt = st.multiselect(":package: Select expansions", available_expansions, key="expansions", format_func=lambda x: x['value'])
@@ -61,26 +90,51 @@ with st.form(key="create_new_proposition_form", border=False):
     # date and time
     col1, col2 = st.columns([1, 1])
     with col1:
-        # get the optional default date from the environment variable, otherwise it will be set to the current date
-        default_date = datetime.strptime(os.environ.get('DEFAULT_DATE', datetime.now().strftime("%Y-%m-%d")), "%Y-%m-%d")
-        date_time = st.date_input(":date: Date", value=default_date if default_date>datetime.now() else datetime.now(), key="date", min_value="today")
+        if selected_event:
+            # the date must be one of the event days (not in the past)
+            min_date = max(selected_event["start_date"], datetime.now().date())
+            max_date = selected_event["end_date"]
+            if not (min_date <= st.session_state.get("date", min_date) <= max_date):
+                st.session_state.date = min_date  # value left from another event / free mode
+            date_time = st.date_input(f":date: Date{INHERITED_FROM_LABEL}", key="date", min_value=min_date, max_value=max_date, disabled=min_date == max_date)
+        else:
+            # get the optional default date from the environment variable, otherwise it will be set to the current date
+            default_date = datetime.strptime(os.environ.get('DEFAULT_DATE', datetime.now().strftime("%Y-%m-%d")), "%Y-%m-%d")
+            date_time = st.date_input(":date: Date", value=default_date if default_date>datetime.now() else datetime.now(), key="date", min_value="today")
     with col2:
         # OLD version with granular time selection:
         # time = st.time_input("Time", step=60*30, key="time")
         # NEW version with Morning, Afternoon, Evening and Night
-        time_options = ["09:00 - Morning", "14:00 - Afternoon", "18:00 - Evening", "22:00 - Night"]
-        time_option = st.selectbox(":watch: Time Slot", options=time_options, key="time_option", help="Choose a time slot, you can change it in a more granular way once created, using '🖋️Edit'")
+        time_slots = sorted(selected_event["time_slots"]) if selected_event and selected_event["time_slots"] else DEFAULT_TIME_SLOTS
+        time_options_with_labels = [f"{t} - {stu.get_time_slot_label_from_time(t)}" for t in time_slots]
+        # reset the time slot to the first one whenever the selected event changes (or the current one is no longer available)
+        time_slots_source = selected_event["id"] if selected_event else None
+        if st.session_state.get("time_slots_source") != time_slots_source or st.session_state.get("time_option") not in time_options_with_labels:
+            st.session_state.time_slots_source = time_slots_source
+            st.session_state.time_option = time_options_with_labels[0]
+        time_option = st.selectbox(
+            f":watch: Time Slot{'' if not selected_event else INHERITED_FROM_LABEL}",
+            options=time_options_with_labels,
+            key="time_option",
+            help="Choose a time slot, you can change it in a more granular way once created, using '🖋️Edit'",
+            index=0
+        )
         time = stu.time_option_to_time(time_option)
 
     # locations
     can_users_set_location = stu.str_to_bool(os.getenv('CAN_USERS_SET_LOCATION', 'False'))
-    if can_users_set_location:
-        locations = stu.get_available_locations(st.session_state.user.user_id, True, False)
+    if selected_event:
+        # location forced to the event one (set in session state since the selector is disabled)
+        locations = [(selected_event["location_id"], selected_event["location_alias"])]
+        st.session_state.location = locations[0]
     else:
-        locations = [list(get_default_location().values())]
-    # 'id', 'street_name', 'city', 'house_number', 'country', 'alias', 'user_id'
-    locations = [(loc[0], loc[5]) for loc in locations]  # id, alias
-    st.selectbox(":world_map: Location", options=locations, key="location", format_func=lambda x: x[1])
+        if can_users_set_location:
+            locations = stu.get_available_locations(st.session_state.user.user_id, True, False)
+        else:
+            locations = [list(get_default_location().values())]
+        # 'id', 'street_name', 'city', 'house_number', 'country', 'alias', 'user_id'
+        locations = [(loc[0], loc[5]) for loc in locations]  # id, alias
+    st.selectbox(f":world_map: Location{'' if not selected_event else INHERITED_FROM_LABEL}", options=locations, key="location", format_func=lambda x: x[1], disabled=selected_event is not None)
     def_loc_alias = get_default_location()['alias']
     code_html_style = "style='color: black; background-color: #f0f0f0;font-weight: bold;'"
     stu.st_write(f"Selecting <b>{def_loc_alias}</b> as location, the table will be displayed into the "
