@@ -932,7 +932,7 @@ class SQLManager(object):
         conn.close()
         return last_row_id
 
-    def get_upcoming_events(self, days_ahead=360, explode_days=False, only_default_location: bool = False) -> list[dict]:
+    def get_upcoming_events(self, days_ahead=360, explode_days=False, only_default_location: bool = False, as_df: bool = False) -> list[dict] | pd.DataFrame:
         conn = self.get_db_connection()
         c = conn.cursor()
         c.execute(f'''
@@ -996,8 +996,14 @@ class SQLManager(object):
                     new_event["date"] = current_date
                     exploded_events.append(new_event)
                     current_date += timedelta(days=1)
-            return exploded_events
-        return events_dicts
+            if as_df:
+                return pd.DataFrame(exploded_events) if exploded_events else pd.DataFrame()
+            else:
+                return exploded_events
+        if as_df:
+            return pd.DataFrame(events_dicts) if events_dicts else pd.DataFrame()
+        else:
+            return events_dicts
 
     def update_event(
             self,

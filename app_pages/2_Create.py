@@ -5,6 +5,7 @@ import os
 import utils.streamlit_utils as stu
 from utils.bgg_manager import search_bgg_games, get_bgg_game_info, get_bgg_url
 from utils.table_system_location import get_default_location
+from utils.table_system_event import get_upcoming_events
 
 DEFAULT_TIME_SLOTS = ["09:00", "14:00", "18:00", "22:00"]
 INHERITED_FROM_LABEL = " (inherited from event)"
@@ -59,7 +60,7 @@ if st.session_state.user.is_admin:
             format_func=lambda x: x["value"]
         )
 
-events = {e["id"]: e for e in stu.sql_manager.get_upcoming_events()}
+events = {e["id"]: e for e in get_upcoming_events()}
 with st.container(border=True, horizontal=False, gap="xxsmall"):
     use_event = st.toggle("Use an event", key="use_events_dates", value=bool(events), disabled=not events)
     if not events:

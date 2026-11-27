@@ -69,8 +69,6 @@ BOUNCE_SIDEBAR_ICON = r"""
 
 SPACE_BETWEEN_VERTICAL_COMPONENTS: Literal["xxsmall", "xsmall", "small", "medium", "large", "xlarge", "xxlarge"] = "xsmall"
 
-DEFAULT_EVENT_UPCOMING_DAYS_AHEAD = 360  # days ahead to fetch upcoming events
-
 
 sql_manager = SQLManager()
 sql_manager.create_tables()
@@ -421,12 +419,3 @@ def get_time_slot_label_from_time(time: str|datetime.time) -> str:
     else:
         return "Night"
 
-@st.cache_data(ttl=60 * 60)  # cache for 1 hour
-def get_upcoming_events() -> list[dict]:
-    """Return a list of upcoming events (dicts) from the database, optionally exploding multi-day events."""
-    return sql_manager.get_upcoming_events(days_ahead=DEFAULT_EVENT_UPCOMING_DAYS_AHEAD, explode_days=False)
-
-@st.cache_data(ttl=60 * 60)  # cache for 1 hour
-def get_upcoming_events_exploded() -> list[dict]:
-    """Return a list of upcoming events (dicts) from the database, exploding multi-day events into individual days."""
-    return sql_manager.get_upcoming_events(days_ahead=DEFAULT_EVENT_UPCOMING_DAYS_AHEAD, explode_days=True)
