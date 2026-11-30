@@ -181,53 +181,11 @@ class SQLManager(object):
                         UNIQUE(table_id, user_id)
                     )''')
 
-        c.execute('''CREATE OR REPLACE FUNCTION check_max_players()
-                     RETURNS trigger
-                     LANGUAGE plpgsql
-                    AS $function$
-                        DECLARE
-                            current_player_count INTEGER;
-                            max_players_allowed INTEGER;
-                        BEGIN
-                            -- Get the current count of players joined for this table
-                            SELECT COUNT(*)
-                            INTO current_player_count
-                            FROM joined_players
-                            WHERE table_id = NEW.table_id;
-                            
-                            -- Get the max_players allowed for this table
-                            SELECT max_players
-                            INTO max_players_allowed
-                            FROM table_propositions
-                            WHERE id = NEW.table_id;
-                            
-                            -- Check if adding another player exceeds max_players
-                            IF current_player_count + 1 > max_players_allowed THEN
-                                RAISE EXCEPTION 'Maximum number of players exceeded for this table';
-                            END IF;
-                            
-                            RETURN NEW;
-                        END;
-                    $function$
-                    ;
-                    ''')
-
-        c.execute(f'''DO $$
-                    BEGIN
-                        -- Check if the trigger already exists in information_schema.triggers
-                        IF NOT EXISTS (
-                            SELECT 1
-                            FROM information_schema.triggers
-                            WHERE trigger_name = 'before_insert_or_update_joined_players' and event_object_schema = '{self._schema}'
-                        ) THEN
-                            -- Create the trigger if it doesn't exist
-                            CREATE TRIGGER before_insert_or_update_joined_players
-                            BEFORE INSERT OR UPDATE ON joined_players
-                            FOR EACH ROW
-                            EXECUTE FUNCTION check_max_players();
-                        END IF;
-                    END $$;
-                    ''')
+        # Joins beyond max_players are allowed: the players are ordered by join timestamp and the ones after the
+        # first max_players are shown as a waitlist at application level (see TableProposition.waitlist_players).
+        # The old DB-level max players check (trigger + function) is therefore dropped on existing databases.
+        c.execute('''DROP TRIGGER IF EXISTS before_insert_or_update_joined_players ON joined_players''')
+        c.execute('''DROP FUNCTION IF EXISTS check_max_players()''')
 
         # Owned games collected from BGG for each user (see utils/bgg_collection_sync.py).
         # One row per (user, owned game). The natural key (user_id, bgg_game_id) is the PRIMARY KEY:
@@ -512,9 +470,9 @@ class SQLManager(object):
                     tp.proposed_by_user_id,
                     proposing_user.username as proposed_by,
                     proposing_user.email as proposed_by_email,
-                    json_agg(joined_user.username) as joined_users,
-                    json_agg(joined_user.email) as joined_users_email,
-                    json_agg(jp.user_id) as joined_users_id,                    
+                    json_agg(joined_user.username ORDER BY jp.creation_timestamp_tz NULLS FIRST, jp.id) as joined_users,
+                    json_agg(joined_user.email ORDER BY jp.creation_timestamp_tz NULLS FIRST, jp.id) as joined_users_email,
+                    json_agg(jp.user_id ORDER BY jp.creation_timestamp_tz NULLS FIRST, jp.id) as joined_users_id,                    
                     loc.alias as location_alias,                    
                     concat_ws(' ', loc.country, loc.city, loc.street_name, loc.house_number) as location_full_address,   
                     CASE WHEN loc.user_id IS NULL THEN TRUE ELSE FALSE END as is_system_location,
@@ -635,9 +593,6 @@ class SQLManager(object):
         except psycopg2.IntegrityError as e:
             logging.error(str(e))
             raise AttributeError("You have already joined this table.")
-        except psycopg2.errors.RaiseException as e:
-            logging.error(str(e))
-            raise AttributeError("Maximum number of players exceeded for this table")
         finally:
             c.close()
             conn.close()
