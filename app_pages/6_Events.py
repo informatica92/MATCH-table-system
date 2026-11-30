@@ -5,7 +5,9 @@ import time
 
 import utils.streamlit_utils as stu
 from utils.table_system_location import get_available_locations, is_default_location
-from utils.table_system_event import get_upcoming_events, display_event_card, group_and_order_events, MAX_DESCRIPTION_LENGTH, TIME_BEFORE_REFRESH, DEFAULT_EVENT_UPCOMING_DAYS_AHEAD
+from utils.table_system_event import (get_upcoming_events, get_upcoming_events_exploded, display_event_card,
+                                      group_and_order_events, MAX_DESCRIPTION_LENGTH, TIME_BEFORE_REFRESH,
+                                      DEFAULT_EVENT_UPCOMING_DAYS_AHEAD)
 
 
 stu.add_title_text(st, frmt="{title}")
@@ -128,7 +130,8 @@ if st.session_state.user.is_admin:
                     stu.sql_manager.update_event_telegram(event_id, True, tg_out.message_id)
                     st.success('Telegram notification sent')
             # Refresh the page to show the newly created event
-            stu.get_upcoming_events.clear()  # clear the cache to force refresh
+            get_upcoming_events.clear()  # clear the cache to force refresh
+            get_upcoming_events_exploded.clear()
             with st.spinner(f'Refreshing events in {TIME_BEFORE_REFRESH} seconds...'):
                 time.sleep(TIME_BEFORE_REFRESH)  # small delay to ensure the event is committed
                 st.rerun()
