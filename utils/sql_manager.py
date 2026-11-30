@@ -1037,11 +1037,12 @@ class SQLManager(object):
             end_date,
             end_time,
             location_id,
-            telegram_sent=False,
-            telegram_message_id=None,
             time_slots=None,
             event_page_link=None,
             event_image_link=None):
+        # NB: telegram_sent / telegram_message_id are intentionally NOT updated here and must survive event edits:
+        # telegram_sent = a creation notification was REQUESTED (the checkbox in the Events page),
+        # telegram_message_id = it was actually sent (NULL if skipped/failed). Use update_event_telegram() to change them.
         conn = self.get_db_connection()
         c = conn.cursor()
         c.execute('''
@@ -1053,8 +1054,6 @@ class SQLManager(object):
                     end_date = %s,
                     end_time = %s,
                     location_id = %s,
-                    telegram_sent = %s,
-                    telegram_message_id = %s,
                     time_slots = %s,
                     event_page_link = %s,
                     event_image_link = %s
@@ -1067,8 +1066,6 @@ class SQLManager(object):
                 end_date,
                 end_time,
                 location_id,
-                telegram_sent,
-                telegram_message_id,
                 time_slots,
                 event_page_link,
                 event_image_link,
