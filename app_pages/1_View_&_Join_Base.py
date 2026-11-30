@@ -1,5 +1,6 @@
 import streamlit as st
 
+import os
 import datetime
 
 import utils.streamlit_utils as stu
@@ -8,6 +9,8 @@ from utils.altair_manager import timeline_chart
 from utils.table_system_proposition import TableProposition, TablePropositionExpansion, StreamlitTablePropositions
 from utils.table_system_overlaps import check_overlaps_in_joined_tables, render_overlaps_table_buttons
 from utils.table_system_location import get_default_location
+
+from st_show_more import st_show_more
 
 
 @st.dialog("🖋️ Edit Table")
@@ -100,13 +103,11 @@ def display_table_proposition(section_name, table_proposition: TableProposition)
     col1, col2, col3 = st.columns([2, 3, 3])
 
     with col1:  # image, description, categories, mechanics
-        with st.container(horizontal=False, gap=stu.SPACE_BETWEEN_VERTICAL_COMPONENTS):
+        with st.container(horizontal=False, gap="xxsmall"):
             st.image(table_proposition.image_url or stu.DEFAULT_IMAGE_URL)
-            stu.st_write(table_proposition.get_description_preview(read_all_link="HTML"), color="gray")
-            stu.st_write(
-                f"<b>Categories:</b> {', '.join(table_proposition.categories)}<br>"
-                f"<b>Mechanics:</b> {', '.join(table_proposition.mechanics)}"
-            )
+            st_show_more(table_proposition.game_description, preview=120, size=12, color="gray", more_label="more", less_label="less")
+            st_show_more(table_proposition.categories, prefix="**Categories:** ", preview=2, size=12, color="gray", more_label="more", less_label="less")
+            st_show_more(table_proposition.mechanics, prefix="**Mechanics:** ", preview=2, size=12, color="gray", more_label="more", less_label="less")
 
     with col2:  # time, date, duration, proposed by, location, expansions, notes
         with st.container(horizontal=False, gap=stu.SPACE_BETWEEN_VERTICAL_COMPONENTS):
@@ -373,6 +374,12 @@ def create_view_and_join_page():
     if len(st.session_state.propositions) == 0:
         st.info("No table propositions available, use the \"**➕Create**\" page to create a new one."
                 "\n\n*NB: tables are automatically hidden after 1 day*")
+        with st.container(horizontal=True, gap="xsmall", horizontal_alignment="center", vertical_alignment="center"):
+            st.write("What can you do? Visit the following pages:")
+            st.page_link(st.Page(stu.CREATE_PAGE, icon="➕"))
+            st.page_link(st.Page(stu.EVENTS_PAGE, icon="📅", title="Events", url_path="events"))
+            if stu.str_to_bool(os.getenv('BGG_COLLECTION_SYNC_ENABLED')):
+                st.page_link(st.Page(stu.OWNED_GAMES_PAGE, icon="🎲", title="Owned Games", url_path="ownedgames"))
     else:
         if st.session_state['view_mode'] == "📜List":
             view_table_propositions()
