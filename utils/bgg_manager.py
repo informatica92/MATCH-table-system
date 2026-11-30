@@ -14,9 +14,29 @@ BGG_API_BEARER_TOKEN = os.getenv("BGG_API_BEARER_TOKEN")
 HEADERS = {"Authorization": f"Bearer {BGG_API_BEARER_TOKEN}"}
 
 
+BGG_SEARCH_RETRIES = 3  # fewer retries than the default: the search is interactive (Create page)
+BGG_SEARCH_TIMEOUT_SECONDS = 15
+
+
 class BGGCollectionQueuedError(Exception):
     """Raised when BGG keeps returning HTTP 202 (collection request still being processed)."""
     pass
+
+
+def _build_bgg_session(total_retries: int = 5) -> requests.Session:
+    """Return a requests Session that retries GETs on BGG rate limiting (429) and server errors (5xx)."""
+    session = requests.Session()
+    retries = Retry(
+        total=total_retries,  # Total number of retries
+        backoff_factor=1,  # Wait time between retries (exponential backoff)
+        status_forcelist=[429, 500, 502, 503, 504],  # Retry on these HTTP status codes
+        allowed_methods=["GET"],  # Only retry on GET requests
+        raise_on_status=False  # Do not raise on status; we'll handle it
+    )
+    adapter = HTTPAdapter(max_retries=retries)
+    session.mount("http://", adapter)
+    session.mount("https://", adapter)
+    return session
 
 
 @cache_data(ttl=None, max_entries=1000, persist="disk")
@@ -25,20 +45,7 @@ def get_bgg_game_info(game_id):
     # BGG API URL for game details
     url = f"https://boardgamegeek.com/xmlapi2/thing?id={game_id}"
 
-    # --- Create a session with retries ---
-    session = requests.Session()
-
-    retries = Retry(
-        total=5,  # Total number of retries
-        backoff_factor=1,  # Wait time between retries (exponential backoff)
-        status_forcelist=[429, 500, 502, 503, 504],  # Retry on these HTTP status codes
-        allowed_methods=["GET"],  # Only retry on GET requests
-        raise_on_status=False  # Do not raise on status; we'll handle it
-    )
-
-    adapter = HTTPAdapter(max_retries=retries)
-    session.mount("http://", adapter)
-    session.mount("https://", adapter)
+    session = _build_bgg_session()
 
     try:
         # Make a GET request to fetch the game data
@@ -106,9 +113,12 @@ def get_bgg_profile_collection_url(username, as_html_link=False, label=None):
 
 
 def search_bgg_games(game_name):
-    url = f"https://boardgamegeek.com/xmlapi2/search?query={game_name}&type=boardgame"
+    url = "https://boardgamegeek.com/xmlapi2/search"
+    # params= URL-encodes the query, so names containing '&', '#', '+', ... are searched correctly
+    params = {"query": game_name, "type": "boardgame"}
     try:
-        response = requests.get(url, headers=HEADERS)
+        session = _build_bgg_session(total_retries=BGG_SEARCH_RETRIES)
+        response = session.get(url, params=params, headers=HEADERS, timeout=BGG_SEARCH_TIMEOUT_SECONDS)
         response.raise_for_status()
         root = et.fromstring(response.content)
 
@@ -156,17 +166,7 @@ def _fetch_bgg_collection(username, extra_params="", forced_subtype=None, queue_
     if extra_params:
         url += f"&{extra_params}"
 
-    session = requests.Session()
-    retries = Retry(
-        total=5,
-        backoff_factor=1,
-        status_forcelist=[429, 500, 502, 503, 504],
-        allowed_methods=["GET"],
-        raise_on_status=False
-    )
-    adapter = HTTPAdapter(max_retries=retries)
-    session.mount("http://", adapter)
-    session.mount("https://", adapter)
+    session = _build_bgg_session()
 
     response = None
     for attempt in range(queue_retries):
