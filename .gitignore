@@ -3,6 +3,7 @@ board_game_manager.db
 .streamlit/secrets.toml
 *_test.py
 /openwiki
+.claude
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
