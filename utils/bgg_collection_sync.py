@@ -77,14 +77,7 @@ class BGGCollectionSyncJob:
             logging.error(f"BGG collection sync: could not list users: {e}")
             return
 
-        logging.info(f"BGG collection sync: starting cycle for {len(users)} user(s) with a BGG username")
-
-        # Record the start of this job run (best effort: never block the sync if logging fails).
         log_id = None
-        try:
-            log_id = self.sql_manager.start_sync_log(len(users), use_streamlit_error=False)
-        except Exception as e:
-            logging.error(f"BGG collection sync: could not open sync log: {e}")
 
         total = len(users)
         users_synced = 0
@@ -92,17 +85,19 @@ class BGGCollectionSyncJob:
         last_completed_cycle_timestamp = self.sql_manager.get_last_completed_sync().get('finished_at')
         try:
             if last_completed_cycle_timestamp is not None and (time.time() - last_completed_cycle_timestamp.timestamp()) < self.period_hours * 3600:
-                logging.info(
-                    f"BGG collection sync: skipping cycle because last completed cycle was less than "
-                    f"{self.period_hours}h ({self.period_hours/24}days) ago"
-                )
+                logging.info(f"BGG collection sync: skipping cycle because last completed cycle was less than {self.period_hours}h ({self.period_hours/24}days) ago")
             else:
+                logging.info(f"BGG collection sync: starting cycle for {len(users)} user(s) with a BGG username")
+
+                # Record the start of this job run (best effort: never block the sync if logging fails).
+                try:
+                    log_id = self.sql_manager.start_sync_log(len(users), use_streamlit_error=False)
+                except Exception as e:
+                    logging.error(f"BGG collection sync: could not open sync log: {e}")
+
                 for index, (user_id, username, bgg_username, last_updated) in enumerate(users):
                     if last_updated is not None and (time.time() - last_updated.timestamp()) < self.period_hours * 3600:
-                        logging.info(
-                            f"BGG collection sync: [{index+1}/{total}] skipping user '{username}' ({bgg_username}) "
-                            f"because last update was less than {self.period_hours}h ({self.period_hours/24}days) ago"
-                        )
+                        logging.info(f"BGG collection sync: [{index+1}/{total}] skipping user '{username}' ({bgg_username}) because last update was less than {self.period_hours}h ({self.period_hours/24}days) ago")
                         continue
                     if self._sync_single_user(user_id, username, bgg_username, index=index, total=total):
                         users_synced += 1
