@@ -171,9 +171,9 @@ def display_event_card(event: dict|pd.Series):
                     st.badge(f"⌚ {event['start_time'].strftime('%H:%M')} - {event['end_time'].strftime('%H:%M')}", color="violet")
                 st.write(f"🧒🏻 {event['created_by_username']}")
                 # st.write(f"🗄️ {' - '.join(event['time_slots']) if event['time_slots'] else 'No time slots specified'}")
-                with st.container(horizontal=True, gap="xxsmall", wrap=False):
+                with st.container(horizontal=True, gap="xxsmall"):
                     st.write("🗄️")
-                    st.write(" - ".join(event['time_slots']) if event['time_slots'] else 'No time slots specified')
+                    st.write("<br>".join(event['time_slots']) if event['time_slots'] else 'No time slots specified', unsafe_allow_html=True)
                 if event['description']:
                     st.write(event['description'])
         with st.container(border=False, horizontal=True, gap="xxsmall"):
