@@ -204,6 +204,13 @@ def edit_game_name(game_name: str, old_proposition_type_id: int, new_proposition
         else:  # is PROPOSITION (0)
             return game_name
 
+def format_location_with_event(location_alias: str | None, event_title: str | None = None) -> str:
+    """Location label used in notifications: '<event title> @ <location alias>' when the table is linked to an event."""
+    location_alias = location_alias or "Unknown"
+    if event_title:
+        return f"{event_title} @ {location_alias}"
+    return location_alias
+
 def update_table_propositions(
         old_table: TableProposition,
         game_name: str,
@@ -215,13 +222,25 @@ def update_table_propositions(
         bgg_game_id: int|str,
         location_id: int,
         expansions: list[dict] = None,
-        proposition_type_id: int = None
+        proposition_type_id: int = None,
+        event_id: int | None = None,
+        location_alias: str | None = None,
+        event_title: str | None = None
 ):
+    """
+    Update a table proposition, notify the update on Telegram and refresh the propositions.
+    :param location_id: the effective location id (the event one if event_id is set), used for the notification.
+        It is persisted only when the table is NOT linked to an event (event_id is None).
+    :param event_id: the event the table is linked to, None to unlink it (manual location)
+    :param location_alias: alias of location_id, if None it is looked up among the available locations
+    :param event_title: title of the event (if any), used for the notification
+    """
     table_id = int(old_table.table_id)
     game_name = edit_game_name(game_name, old_table.proposition_type_id, proposition_type_id or 0)
-    sql_manager.update_table_proposition(table_id, game_name, max_players, date, time, duration, notes, bgg_game_id, location_id, expansions, proposition_type_id)
+    sql_manager.update_table_proposition(table_id, game_name, max_players, date, time, duration, notes, bgg_game_id, location_id, expansions, proposition_type_id, event_id)
 
-    location_alias = get_available_locations(user_id=st.session_state.user.user_id, include_system_ones=True, return_as_df=True).set_index("id").loc[location_id, "alias"]
+    if location_alias is None and location_id is not None:
+        location_alias = get_available_locations(user_id=st.session_state.user.user_id, include_system_ones=True, return_as_df=True).set_index("id").loc[location_id, "alias"]
     location_is_default = is_default_location(location_id)
     expansions_name_list = [expansion['value'] for expansion in expansions] if expansions else []
     old_expansions_name_list = [expansion.expansion_name for expansion in old_table.expansions] if old_table.expansions else []
@@ -241,8 +260,11 @@ def update_table_propositions(
         new_time=time.strftime('%H:%M'),
         old_duration=old_table.duration,
         new_duration=duration,
-        old_location_alias=old_table.location.location_alias if old_table.location else "Unknown",
-        new_location_alias=location_alias if location_alias else "Unknown",
+        old_location_alias=format_location_with_event(
+            old_table.location.location_alias if old_table.location else None,
+            old_table.event.event_title if old_table.event else None
+        ),
+        new_location_alias=format_location_with_event(location_alias, event_title if event_id else None),
         old_notes=old_table.notes,
         new_notes=notes,
         old_expansions=old_expansions_name_list,
@@ -296,10 +318,16 @@ def delete_callback(table_id):
     StreamlitTablePropositions.refresh_table_propositions("Delete", table_id=table_id)
     st.toast(f"⛔ Deleted Table {table_id}")
 
-def create_callback(game_name, bgg_game_id, image_url):
+def create_callback(game_name, bgg_game_id, image_url, event: dict | None = None):
+    """
+    Create a new table proposition from the "Create" page session state.
+    :param event: the event (as returned by get_upcoming_events) the table is linked to, None for a manual location.
+        When set, the table location is inherited from the event (the table own location stays empty in the DB).
+    """
     if game_name:
         proposition_type_id = st.session_state.proposition_type['id'] if st.session_state.get('proposition_type') else 0  # 0 -> default type
         game_prefix = "" if proposition_type_id == 0 else f"{st.session_state.proposition_type['value'].upper()} | "
+        event_id = event["id"] if event else None
         last_row_id = sql_manager.create_proposition(
             f"{game_prefix}{game_name}",
             st.session_state.max_players,
@@ -312,7 +340,8 @@ def create_callback(game_name, bgg_game_id, image_url):
             st.session_state.join_me_by_default,
             st.session_state.location[0] if st.session_state.location else None,  # location id,
             st.session_state.expansions,
-            proposition_type_id
+            proposition_type_id,
+            event_id
         )
 
         telegram_output = telegram_bot.send_new_table_message(
@@ -324,14 +353,17 @@ def create_callback(game_name, bgg_game_id, image_url):
             st.session_state.username,
             last_row_id,
             is_default_location(st.session_state.location),
-            st.session_state.location[1] if st.session_state.location else None,  # location alias
+            format_location_with_event(  # location alias (with the event title, if any)
+                st.session_state.location[1] if st.session_state.location else None,
+                event["title"] if event else None
+            ),
             image_url,
             proposition_type_id,
             st.session_state.notes,
             [e['value'] for e in st.session_state.expansions] if st.session_state.expansions else []
         )
 
-        StreamlitTablePropositions.refresh_table_propositions("Created", table_id=last_row_id, game_name=f"{game_prefix}{game_name}", bgg_game_id=bgg_game_id)
+        StreamlitTablePropositions.refresh_table_propositions("Created", table_id=last_row_id, game_name=f"{game_prefix}{game_name}", bgg_game_id=bgg_game_id, event_id=event_id)
         if st.session_state.join_me_by_default:
             st.toast(f"✅ Joined Table {last_row_id} as {st.session_state.username}!")
         st.toast(f"➕ Table proposition created successfully!\nTable ID: {last_row_id} - {game_name}")

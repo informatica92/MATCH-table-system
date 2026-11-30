@@ -9,32 +9,82 @@ from utils.altair_manager import timeline_chart
 from utils.table_system_proposition import TableProposition, TablePropositionExpansion, StreamlitTablePropositions
 from utils.table_system_overlaps import check_overlaps_in_joined_tables, render_overlaps_table_buttons
 from utils.table_system_location import get_default_location
+from utils.table_system_event import get_edit_event_options_for_table_proposition, format_event_option, INHERITED_FROM_LABEL
 
 from st_show_more import st_show_more
 
 
 @st.dialog("🖋️ Edit Table")
 def dialog_edit_table_proposition(old_table_proposition: TableProposition):
-    with st.form(key=f"form-edit-{old_table_proposition.table_id}"):
+    table_id = old_table_proposition.table_id
+    old_event = old_table_proposition.event
+    today = datetime.date.today()
+
+    # EVENT: outside the form since changing it must rerun the dialog to update the date range and the location
+    events = get_edit_event_options_for_table_proposition(old_table_proposition)
+    with st.container(border=True, gap="xxsmall"):
+        use_event = st.toggle("🎪 Linked to an event", value=old_event is not None, disabled=not events, key=f"edit_use_event_{table_id}")
+        selected_event = None
+        if use_event and events:
+            event_ids = list(events)
+            event_index = event_ids.index(old_event.event_id) if old_event else 0
+            selected_event_id = st.selectbox(
+                "Event", options=event_ids, index=event_index, key=f"edit_event_{table_id}",
+                label_visibility="collapsed", format_func=lambda i: format_event_option(events[i])
+            )
+            selected_event = events[selected_event_id]
+        stu.st_write(
+            "When linked to an event, the table <b>location</b> is inherited from the event and the <b>date</b> must be "
+            "one of the event days. Disable the toggle to unlink the event and choose the location manually.",
+            color="gray"
+        )
+
+    with st.form(key=f"form-edit-{table_id}"):
         with st.container(gap=stu.SPACE_BETWEEN_VERTICAL_COMPONENTS):
             col1, col2 = st.columns([1, 1])
             with col1:
                 game_name = st.text_input("Game Name", value=old_table_proposition.game_name, disabled=True)
                 max_players = st.number_input("Max Players", value=old_table_proposition.max_players, step=1, min_value=old_table_proposition.joined_count)
-                date = st.date_input("Date", value=old_table_proposition.date, min_value=min(old_table_proposition.date, datetime.date.today()))
+                if selected_event:
+                    # the date must be one of the event days (not in the past, unless it's already the table date)
+                    max_date = selected_event["end_date"]
+                    min_date = min(max(selected_event["start_date"], min(old_table_proposition.date, today)), max_date)
+                    default_date = min(max(old_table_proposition.date, min_date), max_date)
+                    # the key depends on the event, so the widget is re-created (with a valid value) when the event changes
+                    date = st.date_input(
+                        f"Date{INHERITED_FROM_LABEL}", value=default_date, min_value=min_date, max_value=max_date,
+                        disabled=min_date == max_date, key=f"edit_date_{table_id}_{selected_event['id']}"
+                    )
+                else:
+                    date = st.date_input("Date", value=old_table_proposition.date, min_value=min(old_table_proposition.date, today), key=f"edit_date_{table_id}")
             with col2:
                 bgg_game_id = st.text_input("BGG Game ID", value=old_table_proposition.bgg_game_id, help=stu.BGG_GAME_ID_HELP, disabled=True)
                 duration = st.number_input(f"Duration (minutes, step: {stu.get_duration_step()}mins)", value=old_table_proposition.duration, step=stu.get_duration_step())
-                time = st.time_input("Time", value=old_table_proposition.time, step=60*30)
+                time = st.time_input(
+                    "Time", value=old_table_proposition.time, step=60*30,
+                    help=f"Event time slots: {', '.join(sorted(selected_event['time_slots']))}" if selected_event and selected_event.get("time_slots") else None
+                )
 
             # locations
-            locations = stu.get_available_locations(st.session_state.user.user_id, True, False)  # 'id', 'street_name', 'city', 'house_number', 'country', 'alias', 'user_id'
-            locations = [(loc[0], loc[5]) for loc in locations]
-            location_old_index = None
-            for i, (_, alias) in enumerate(locations):
-                if alias == old_table_proposition.location.location_alias:
-                    location_old_index = i
-            st.selectbox("Location", options=locations, index=location_old_index, key="location_edit", format_func=lambda x: x[1])
+            if selected_event:
+                # location inherited from the event (not editable, not saved into the table)
+                location_options = [(selected_event["location_id"], selected_event["location_alias"] or "Unknown")]
+                location = st.selectbox(
+                    f"Location{INHERITED_FROM_LABEL}", options=location_options, format_func=lambda x: x[1],
+                    disabled=True, key=f"location_edit_{table_id}_{selected_event['id']}"
+                )
+            else:
+                locations = stu.get_available_locations(st.session_state.user.user_id, True, False)  # 'id', 'street_name', 'city', 'house_number', 'country', 'alias', 'user_id'
+                locations = [(loc[0], loc[5]) for loc in locations]
+                # default: the current (effective) location, i.e. the event one if the table is being unlinked from it
+                location_old_index = None
+                for i, (loc_id, alias) in enumerate(locations):
+                    if loc_id == old_table_proposition.location_id:
+                        location_old_index = i
+                        break
+                    if location_old_index is None and alias == old_table_proposition.location.location_alias:
+                        location_old_index = i
+                location = st.selectbox("Location", options=locations, index=location_old_index, key=f"location_edit_{table_id}", format_func=lambda x: x[1])
 
             # expansions
             expansions_options = TablePropositionExpansion.to_list_of_dicts(old_table_proposition.available_expansions)
@@ -55,20 +105,26 @@ def dialog_edit_table_proposition(old_table_proposition: TableProposition):
 
             submitted = st.form_submit_button("💾 Update", width="stretch")
             if submitted:
-                stu.update_table_propositions(
-                    old_table_proposition,
-                    game_name,
-                    max_players,
-                    date,
-                    time,
-                    duration,
-                    notes,
-                    bgg_game_id,
-                    st.session_state.location_edit[0] if st.session_state.location_edit else None,
-                    st.session_state.expansions_edit,
-                    st.session_state.proposition_type_edit['id']
-                )
-                st.rerun()
+                if not selected_event and not location:
+                    st.error("Select a location (or link the table to an event).")
+                else:
+                    stu.update_table_propositions(
+                        old_table_proposition,
+                        game_name,
+                        max_players,
+                        date,
+                        time,
+                        duration,
+                        notes,
+                        bgg_game_id,
+                        location[0] if location else None,  # effective location (event one if linked), saved only if not linked
+                        st.session_state.expansions_edit,
+                        st.session_state.proposition_type_edit['id'],
+                        event_id=selected_event["id"] if selected_event else None,
+                        location_alias=location[1] if location else None,
+                        event_title=selected_event["title"] if selected_event else None
+                    )
+                    st.rerun()
 
 @st.dialog("⛔ Delete Proposition")
 def dialog_delete_table_proposition(table_proposition: TableProposition):
@@ -116,7 +172,12 @@ def display_table_proposition(section_name, table_proposition: TableProposition)
                 st.badge(f"{table_proposition.date}", icon="📅", color="blue")
                 st.badge(stu.format_duration_in_h_min(table_proposition.duration, suffix="h"), icon="⏳", color="orange")
             stu.create_user_info(user=table_proposition.proposed_by, table_id=table_proposition.table_id, icon="🧔🏻", label=" **Proposed by** ")
-            with st.expander(f"🗺️ **Location**: {table_proposition.location.location_alias}"):
+            if table_proposition.event:
+                with st.expander(f"🎪 **Event**: {table_proposition.event.event_title}"):
+                    st.write(f"📅 {table_proposition.event.get_dates_label()}")
+                    st.page_link(stu.EVENTS_PAGE, label="See all the events", icon="🔗")
+            location_from_event_label = " *(from event)*" if table_proposition.event else ""
+            with st.expander(f"🗺️ **Location**: {table_proposition.location.location_alias}{location_from_event_label}"):
                 location_markdown = table_proposition.location.to_markdown(st.session_state.user, icon="🔗")
                 # location_markdown includes address + link to google maps IF default location or logged users
                 # otherwise it is equal to "*Unknown*"
@@ -216,7 +277,7 @@ def dataframe_table_propositions():
 
     df = st.session_state.propositions.to_df(
         username=st.session_state.user.username,
-        add_bgg_url=True, add_players_fraction=True, add_joined=True, add_title_markdown=True
+        add_bgg_url=True, add_players_fraction=True, add_joined=True
     )
 
     column_config = {
@@ -230,10 +291,12 @@ def dataframe_table_propositions():
         "joined_players": st.column_config.ListColumn("Joined Players"),
         "game_name": st.column_config.TextColumn("Name"),
         "proposed_by_username": st.column_config.TextColumn("Proposed By"),
-        "joined": st.column_config.CheckboxColumn("Joined", width="small")
+        "joined": st.column_config.CheckboxColumn("Joined", width="small"),
+        "location_alias": st.column_config.TextColumn("Location"),
+        "event_title": st.column_config.TextColumn("Event"),
     }
     # 'table_id', 'image', 'time', 'game_name', 'duration', 'date', 'players', 'joined_players', 'proposed_by_username', 'joined', 'bgg'
-    columns_order =  ['table_id', 'image_url', 'date', 'time', 'game_name', 'duration', 'players', 'proposed_by_username', 'joined', 'bgg', 'joined_players']
+    columns_order =  ['table_id', 'image_url', 'date', 'time', 'game_name', 'duration', 'players', 'proposed_by_username', 'joined', 'location_alias', 'event_title', 'bgg', 'joined_players']
     selected_data = st.dataframe(df, hide_index=True, width='stretch', column_config=column_config, column_order=columns_order, on_select="rerun", selection_mode="single-row", row_height=50)
 
     st.subheader("Selected item")

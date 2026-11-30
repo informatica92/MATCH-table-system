@@ -5,6 +5,7 @@ import time
 from typing import Any
 
 from utils.sql_manager import SQLManager
+from utils.table_system_proposition import StreamlitTablePropositions, TableProposition
 
 sql_manager = SQLManager()
 
@@ -14,6 +15,7 @@ from utils.table_system_location import get_available_locations, is_default_loca
 MAX_DESCRIPTION_LENGTH = 1000
 TIME_BEFORE_REFRESH = 3  # seconds to wait before refreshing the page after creating an event
 DEFAULT_EVENT_UPCOMING_DAYS_AHEAD = 360  # days ahead to fetch upcoming events
+INHERITED_FROM_LABEL = " (inherited from event)"
 
 
 @st.cache_data(ttl=60 * 60)  # cache for 1 hour
@@ -26,6 +28,22 @@ def get_upcoming_events(as_df: bool = False) -> list[dict] | pd.DataFrame:
 def get_upcoming_events_exploded(as_df: bool = False) -> list[dict] | pd.DataFrame:
     """Return a list of upcoming events (dicts) from the database, exploding multi-day events into individual days."""
     return sql_manager.get_upcoming_events(days_ahead=DEFAULT_EVENT_UPCOMING_DAYS_AHEAD, explode_days=True, as_df=as_df)
+
+
+def format_event_option(event_to_format: dict) -> str:
+    """Label of an event in a selector: '<title> (<dates>) @ <location alias>'."""
+    if event_to_format["start_date"] == event_to_format["end_date"]:
+        dates = f"{event_to_format['start_date']}"
+    else:
+        dates = f"{event_to_format['start_date']} → {event_to_format['end_date']}"
+    return f"{event_to_format['title']} ({dates}) @ {event_to_format.get('location_alias') or 'Unknown'}"
+
+
+def clear_events_cache_and_refresh_tables(reason: str, **kwargs):
+    """Clear the events cache and refresh the table propositions: tables linked to an event show event data (e.g. location)."""
+    get_upcoming_events.clear()
+    get_upcoming_events_exploded.clear()
+    StreamlitTablePropositions.refresh_table_propositions(reason, **kwargs)
 
 
 @st.dialog(title=f"Edit Event")
@@ -81,7 +99,7 @@ def edit_event_dialog(event_to_edit: dict|pd.Series):
                     time_slots=event_new_time_slots
                 )
                 st.success(f'Event updated (id: {event_to_edit["id"]})')
-                stu.get_upcoming_events.clear()  # clear the cache to force refresh
+                clear_events_cache_and_refresh_tables("Event Update", event_id=event_to_edit['id'])  # clear the cache to force refresh
                 with st.spinner(f'Refreshing events in {TIME_BEFORE_REFRESH} seconds...'):
                     stu.telegram_bot.send_update_event_message(
                         old_title=event_to_edit['title'],
@@ -109,11 +127,14 @@ def edit_event_dialog(event_to_edit: dict|pd.Series):
 @st.dialog(title=f"Delete Event")
 def delete_event_dialog(event_to_delete: dict|pd.Series):
     st.warning(f"Are you sure you want to delete the event **{event_to_delete['title']}**?")
+    linked_tables = stu.sql_manager.count_event_table_propositions(event_to_delete['id'])
+    if linked_tables:
+        st.info(f"**{linked_tables}** table(s) are linked to this event: they will be unlinked and will keep the "
+                f"event location (**{event_to_delete['location_alias'] or 'Unknown'}**), date and time.")
     if st.button("Yes, delete it"):
         stu.sql_manager.delete_event(event_to_delete['id'])
         st.success(f"Event **{event_to_delete['title']}** deleted")
-        stu.get_upcoming_events.clear()  # clear the cache to force refresh
-        stu.get_upcoming_events_exploded.clear()  # clear the cache to force refresh
+        clear_events_cache_and_refresh_tables("Event Delete", event_id=event_to_delete['id'])  # clear the cache to force refresh
         with st.spinner(f'Refreshing events in {TIME_BEFORE_REFRESH} seconds...'):
             time.sleep(TIME_BEFORE_REFRESH)  # small delay to ensure the event is committed
             st.rerun()
@@ -178,3 +199,20 @@ def group_and_order_events(events_df: pd.DataFrame, group_by: str, order_by: str
             group = group.sort_values(by=['location_id', 'location_alias', 'start_date', 'start_time'])
         grouped_and_ordered_events.append((key, group))
     return grouped_and_ordered_events
+
+def get_edit_event_options_for_table_proposition(table_proposition: TableProposition) -> dict[int, dict]:
+    """Events selectable in the Edit dialog: the upcoming ones plus the currently linked one (even if no longer upcoming)."""
+    events = {e["id"]: e for e in get_upcoming_events()}
+    old_event = table_proposition.event
+    if old_event and old_event.event_id not in events:
+        # e.g. an event already ended while its table is still visible (tables are hidden 1 day after their date)
+        events[old_event.event_id] = {
+            "id": old_event.event_id,
+            "title": old_event.event_title,
+            "start_date": old_event.event_start_date,
+            "end_date": old_event.event_end_date,
+            "location_id": table_proposition.location_id,
+            "location_alias": table_proposition.location.location_alias,
+            "time_slots": [],
+        }
+    return events

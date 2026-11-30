@@ -5,17 +5,9 @@ import os
 import utils.streamlit_utils as stu
 from utils.bgg_manager import search_bgg_games, get_bgg_game_info, get_bgg_url
 from utils.table_system_location import get_default_location
-from utils.table_system_event import get_upcoming_events
+from utils.table_system_event import get_upcoming_events, format_event_option, INHERITED_FROM_LABEL
 
 DEFAULT_TIME_SLOTS = ["09:00", "14:00", "18:00", "22:00"]
-INHERITED_FROM_LABEL = " (inherited from event)"
-
-
-def format_event_option(event_to_format):
-    if event_to_format["start_date"] == event_to_format["end_date"]:
-        return f"{event_to_format['title']} ({event_to_format['start_date']}) @ {event_to_format['location_alias'] or 'Unknown'}"
-    else:
-        return f"{event_to_format['title']} ({event_to_format['start_date']} → {event_to_format['end_date']}) @ {event_to_format['location_alias'] or 'Unknown'}"
 
 # redirect to "User" page if username is not set
 stu.redirect_to_user_page_if_username_not_set()
@@ -62,7 +54,7 @@ if st.session_state.user.is_admin:
 
 events = {e["id"]: e for e in get_upcoming_events()}
 with st.container(border=True, horizontal=False, gap="xxsmall"):
-    use_event = st.toggle("Use an event", key="use_events_dates", value=bool(events), disabled=not events)
+    use_event = st.toggle("🎪 Use an event", key="use_events_dates", value=bool(events), disabled=not events)
     if not events:
         st.warning("No upcoming events found. You can create an event in the Events page")
 
@@ -72,7 +64,8 @@ with st.container(border=True, horizontal=False, gap="xxsmall"):
         event_id = st.selectbox("Event", options=list(events), key="selected_event_id", label_visibility="collapsed", format_func=lambda i: format_event_option(events[i]))
         selected_event = events[event_id]
     stu.st_write(
-        "Selecting one of the upcoming events will automatically set the <b>date</b>, <b>location</b> and available <b>time slots</b> for this proposition.",
+        "Selecting one of the upcoming events will link this proposition to the event and automatically set the "
+        "<b>date</b>, <b>location</b> and available <b>time slots</b>. You can change or remove the event later, using '🖋️Edit'.",
         color="gray"
     )
 
@@ -163,7 +156,7 @@ with st.form(key="create_new_proposition_form", border=True):
 
     if st.session_state['username']:
         if bgg_game_id:
-            if st.form_submit_button("Create Proposition", on_click=stu.create_callback, args=[selected_game[1] if selected_game else None, bgg_game_id, image_url]):
+            if st.form_submit_button("Create Proposition", on_click=stu.create_callback, args=[selected_game[1] if selected_game else None, bgg_game_id, image_url, selected_event]):
                 st.success(f"Table proposition created successfully: {selected_game[1]} - {date_time} {time.strftime('%H:%M')}")
                 if st.session_state.join_me_by_default:
                     st.success(f"You have also joined this table by default as {st.session_state.username}.")

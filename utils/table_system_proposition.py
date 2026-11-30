@@ -23,6 +23,20 @@ def _str_preview(obj: str, n_chars: int):
     else:
         return obj[:n_chars] + '...'
 
+def _optional_int(value) -> int | None:
+    """Normalize an optional id coming from the DB or from a DataFrame row (where None may become NaN/float)."""
+    if value is None or pd.isna(value):
+        return None
+    return int(value)
+
+def _optional_date(value) -> datetime.date | None:
+    """Normalize an optional date coming from the DB or from a DataFrame row (where None may become NaT)."""
+    if value is None or pd.isna(value):
+        return None
+    if isinstance(value, pd.Timestamp):
+        return value.date()
+    return value
+
 class TablePropositionExpansion(object):
     def __init__(
             self,
@@ -181,6 +195,27 @@ class TablePropositionLocation(object):
             location_md = "*Login to see the location*"
         return location_md
 
+
+class TablePropositionEvent(object):
+    """The (optional) event a table proposition is linked to. Location of the table is inherited from the event."""
+    def __init__(
+            self,
+            event_id: int,
+            event_title: str,
+            event_start_date: datetime.date,
+            event_end_date: datetime.date
+    ):
+        self.event_id = event_id
+        self.event_title = event_title
+        self.event_start_date = event_start_date
+        self.event_end_date = event_end_date
+
+    def get_dates_label(self) -> str:
+        if self.event_start_date == self.event_end_date:
+            return f"{self.event_start_date}"
+        return f"{self.event_start_date} → {self.event_end_date}"
+
+
 class TableProposition(object):
     def __init__(
             self,
@@ -204,6 +239,11 @@ class TableProposition(object):
             location_is_default: bool,
             expansions: list[dict],
             proposition_type_id: int,
+            location_id: int = None,
+            event_id: int = None,
+            event_title: str = None,
+            event_start_date: datetime.date = None,
+            event_end_date: datetime.date = None,
             **kwargs
     ):
         self.table_id: int = table_id
@@ -219,6 +259,12 @@ class TableProposition(object):
         self.location: TablePropositionLocation = TablePropositionLocation(location_alias, location_address, location_is_system, location_is_default)
         self.expansions: list[TablePropositionExpansion] = TablePropositionExpansion.from_list_of_dicts(expansions)
         self.proposition_type_id: int = proposition_type_id or 0
+        # effective location id: the event one if linked to an event, otherwise the table one
+        self.location_id: int | None = _optional_int(location_id)
+        event_id = _optional_int(event_id)
+        self.event: TablePropositionEvent | None = TablePropositionEvent(
+            event_id, event_title, _optional_date(event_start_date), _optional_date(event_end_date)
+        ) if event_id is not None else None
         # BGG info:
         image_url, game_description, categories, mechanics, available_expansions, _ = get_bgg_game_info(bgg_game_id)
         self.image_url = image_url
@@ -252,6 +298,11 @@ class TableProposition(object):
                 'expansions': [expansion.to_dict() for expansion in self.expansions],
                 'proposition_type_id': self.proposition_type_id,
                 'image_url': self.image_url,
+                'location_id': self.location_id,
+                'event_id': self.event_id,
+                'event_title': self.event.event_title if self.event else None,
+                'event_start_date': self.event.event_start_date if self.event else None,
+                'event_end_date': self.event.event_end_date if self.event else None,
             }
         else:
             return {
@@ -290,6 +341,13 @@ class TableProposition(object):
                 ],
                 'proposition_type_id': self.proposition_type_id,
                 'image_url': self.image_url,
+                'location_id': self.location_id,
+                'event': {
+                    'event_id': self.event.event_id,
+                    'event_title': self.event.event_title,
+                    'event_start_date': self.event.event_start_date,
+                    'event_end_date': self.event.event_end_date
+                } if self.event else None,
             }
 
     def get_joined_players_usernames(self):
@@ -339,6 +397,10 @@ class TableProposition(object):
         return len(self.joined_players)
 
     @property
+    def event_id(self) -> int | None:
+        return self.event.event_id if self.event else None
+
+    @property
     def start_datetime(self):
         return datetime.datetime.strptime(f"{self.date} {self.time}", "%Y-%m-%d %H:%M:%S")
 
@@ -374,6 +436,11 @@ class TableProposition(object):
          - location_is_default,
          - expansions
          - proposition_type_id
+         - location_id (effective one: event location if linked to an event)
+         - event_id
+         - event_title
+         - event_start_date
+         - event_end_date
         :param tuple_:
         :return:
         """

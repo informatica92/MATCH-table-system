@@ -134,6 +134,26 @@ class SQLManager(object):
             for proposition_type, id_ in SQLManager.TABLE_PROPOSITION_TYPES.items():
                 c.execute('''INSERT INTO table_proposition_types (id, name) VALUES (%s, %s)''', (id_, proposition_type))
 
+        # Create events table to store calendar events
+        # NB: it must be created before table_propositions, which references it (table_propositions.event_id)
+        c.execute('''CREATE TABLE IF NOT EXISTS events (
+                        id SERIAL PRIMARY KEY,
+                        title TEXT NOT NULL,
+                        description TEXT,
+                        start_date DATE NOT NULL,
+                        start_time TIME,
+                        end_date DATE NOT NULL,
+                        end_time TIME,
+                        location_id INTEGER REFERENCES locations(id) ON DELETE SET NULL,
+                        created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                        telegram_sent BOOLEAN DEFAULT FALSE,
+                        telegram_message_id INTEGER,
+                        creation_timestamp_tz timestamptz NULL DEFAULT now(),
+                        time_slots TEXT[] DEFAULT '{}',
+                        event_page_link TEXT,
+                        event_image_link TEXT
+                    )''')
+
         c.execute('''CREATE TABLE IF NOT EXISTS table_propositions (
                         id SERIAL PRIMARY KEY,
                         game_name TEXT,
@@ -147,7 +167,10 @@ class SQLManager(object):
                         location_id INTEGER REFERENCES locations(id) ON DELETE SET NULL,
                         expansions JSONB DEFAULT '[]',
                         creation_timestamp_tz timestamptz NULL DEFAULT now(),
-                        type_id INTEGER REFERENCES table_proposition_types(id) ON DELETE SET NULL
+                        type_id INTEGER REFERENCES table_proposition_types(id) ON DELETE SET NULL,
+                        -- when set, the table location is inherited from the event and location_id is kept NULL;
+                        -- when NULL, location_id holds the manually chosen location
+                        event_id INTEGER REFERENCES events(id) ON DELETE SET NULL
                     )''')
 
         c.execute('''CREATE TABLE IF NOT EXISTS joined_players (
@@ -238,25 +261,6 @@ class SQLManager(object):
                         users_synced INTEGER,
                         users_failed INTEGER,
                         error TEXT
-                    )''')
-
-        # Create events table to store calendar events
-        c.execute('''CREATE TABLE IF NOT EXISTS events (
-                        id SERIAL PRIMARY KEY,
-                        title TEXT NOT NULL,
-                        description TEXT,
-                        start_date DATE NOT NULL,
-                        start_time TIME,
-                        end_date DATE NOT NULL,
-                        end_time TIME,
-                        location_id INTEGER REFERENCES locations(id) ON DELETE SET NULL,
-                        created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
-                        telegram_sent BOOLEAN DEFAULT FALSE,
-                        telegram_message_id INTEGER,
-                        creation_timestamp_tz timestamptz NULL DEFAULT now(),
-                        time_slots TEXT[] DEFAULT '{}',
-                        event_page_link TEXT,
-                        event_image_link TEXT
                     )''')
 
 
@@ -516,13 +520,20 @@ class SQLManager(object):
                     CASE WHEN loc.user_id IS NULL THEN TRUE ELSE FALSE END as is_system_location,
                     coalesce(loc.is_default, FALSE) as is_default_location,
                     expansions,
-                    tp.type_id
-                FROM 
+                    tp.type_id,
+                    loc.id as location_id,
+                    tp.event_id,
+                    ev.title as event_title,
+                    ev.start_date as event_start_date,
+                    ev.end_date as event_end_date
+                FROM
                     table_propositions tp
                     join users proposing_user on proposing_user.id = tp.proposed_by_user_id
-                    left join joined_players jp on jp.table_id = tp.id                    
+                    left join joined_players jp on jp.table_id = tp.id
                     left join users joined_user on joined_user.id = jp.user_id
-                    left join locations loc on loc.id = tp.location_id
+                    left join events ev on ev.id = tp.event_id
+                    -- tables linked to an event inherit the event location, otherwise they use their own one
+                    left join locations loc on loc.id = coalesce(ev.location_id, tp.location_id)
                 WHERE
                     TRUE
                     -- check if date is in the future with 1 day of margin
@@ -541,7 +552,9 @@ class SQLManager(object):
                     loc.alias,
                     loc.country, loc.city, loc.street_name, loc.house_number,
                     coalesce(loc.is_default, FALSE),
-                    loc.user_id
+                    loc.user_id,
+                    loc.id,
+                    ev.title, ev.start_date, ev.end_date
                 order by tp.date, tp.time, tp.id
             '''
         )
@@ -551,7 +564,10 @@ class SQLManager(object):
 
         return propositions
 
-    def create_proposition(self, selected_game, max_players, date_time, time, duration, notes, bgg_game_id, user_id, join_me_by_default, location_id, expansions, type_id):
+    def create_proposition(self, selected_game, max_players, date_time, time, duration, notes, bgg_game_id, user_id, join_me_by_default, location_id, expansions, type_id, event_id=None):
+        # a table linked to an event inherits the event location: its own location must stay empty
+        if event_id is not None:
+            location_id = None
         conn = self.get_db_connection()
         c = conn.cursor()
         c.execute('''
@@ -566,8 +582,9 @@ class SQLManager(object):
                     proposed_by_user_id,
                     location_id,
                     expansions,
-                    type_id
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
+                    type_id,
+                    event_id
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
             ''', (
                 selected_game,
                 max_players,
@@ -579,7 +596,8 @@ class SQLManager(object):
                 user_id,
                 location_id,
                 json.dumps(expansions),
-                type_id
+                type_id,
+                event_id
             )
         )
 
@@ -639,7 +657,10 @@ class SQLManager(object):
         c.close()
         conn.close()
 
-    def update_table_proposition(self, table_id, game_name, max_players, date, time, duration, notes, bgg_game_id, location_id, expansions, proposition_type_id):
+    def update_table_proposition(self, table_id, game_name, max_players, date, time, duration, notes, bgg_game_id, location_id, expansions, proposition_type_id, event_id=None):
+        # a table linked to an event inherits the event location: its own location must stay empty
+        if event_id is not None:
+            location_id = None
         conn = self.get_db_connection()
         c = conn.cursor()
         c.execute(
@@ -654,10 +675,11 @@ class SQLManager(object):
                     bgg_game_id = %s,
                     location_id = %s,
                     expansions = %s,
-                    type_id = %s
+                    type_id = %s,
+                    event_id = %s
                 WHERE id = %s
             ''',
-            (game_name, max_players, date, time, duration, notes, bgg_game_id, location_id, json.dumps(expansions), proposition_type_id, table_id)
+            (game_name, max_players, date, time, duration, notes, bgg_game_id, location_id, json.dumps(expansions), proposition_type_id, event_id, table_id)
         )
         conn.commit()
         c.close()
@@ -1057,9 +1079,29 @@ class SQLManager(object):
         c.close()
         conn.close()
 
+    def count_event_table_propositions(self, event_id) -> int:
+        """Return the number of table propositions linked to the given event."""
+        conn = self.get_db_connection()
+        c = conn.cursor()
+        c.execute('''SELECT count(*) FROM table_propositions WHERE event_id = %s''', (event_id,))
+        result = c.fetchone()[0]
+        c.close()
+        conn.close()
+        return result
+
     def delete_event(self, event_id):
         conn = self.get_db_connection()
         c = conn.cursor()
+        # Unlink the tables of this event before deleting it, copying the event location into them: otherwise
+        # (ON DELETE SET NULL on event_id) they would end up with neither an event nor a location.
+        c.execute('''
+                UPDATE table_propositions tp
+                SET location_id = e.location_id,
+                    event_id = NULL
+                FROM events e
+                WHERE e.id = tp.event_id AND tp.event_id = %s
+            ''', (event_id,)
+        )
         c.execute('''
                 DELETE FROM events
                 WHERE id = %s
