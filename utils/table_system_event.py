@@ -147,7 +147,7 @@ def display_event_card(event: dict|pd.Series):
         #       | Time Slots
         #       | Description
         # Edit  +  Delete
-        with st.container(border=False, horizontal=True, gap="xsmall", width="content", height="stretch", wrap=False):
+        with st.container(border=False, horizontal=True, gap="small", width="content", height="stretch", wrap=False):
             #       | Title
             #       | Date & Time
             # Image | Created by
