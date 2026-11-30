@@ -255,6 +255,8 @@ class TableProposition(object):
         self.time: datetime.time = time
         self.duration: int = duration
         self.notes: str = notes
+        # ALL the players registered to this table, ordered by join timestamp (see SQLManager.get_table_propositions).
+        # The first max_players are the seated ones, the others are in the waitlist (see seated_players/waitlist_players)
         self.joined_players: list[JoinedPlayerOrProposer] = JoinedPlayerOrProposer.from_tuples(joined_players_ids, joined_players, joined_players_emails)
         self.location: TablePropositionLocation = TablePropositionLocation(location_alias, location_address, location_is_system, location_is_default)
         self.expansions: list[TablePropositionExpansion] = TablePropositionExpansion.from_list_of_dicts(expansions)
@@ -291,6 +293,7 @@ class TableProposition(object):
                 'joined_players_emails': [player.email for player in self.joined_players],
                 'joined_players_ids': [player.user_id for player in self.joined_players],
                 'joined_count': self.joined_count,
+                'waitlist_count': self.waitlist_count,
                 'location_alias': self.location.location_alias,
                 'location_address': self.location.location_address,
                 'location_is_system': self.location.location_is_system,
@@ -327,6 +330,7 @@ class TableProposition(object):
                     } for player in self.joined_players
                 ],
                 'joined_count': self.joined_count,
+                'waitlist_count': self.waitlist_count,
                 'location': {
                     'location_alias': self.location.location_alias,
                     'location_address': self.location.location_address,
@@ -355,11 +359,22 @@ class TableProposition(object):
 
     def joined(self, user_id: int) -> bool:
         """
-        Check if a user is already joined to this table proposition.
+        Check if a user is already joined to this table proposition (either seated or in the waitlist).
         :param user_id: The ID of the user to check.
         :return: True if the user is joined, False otherwise.
         """
         return any(player.user_id == user_id for player in self.joined_players)
+
+    def is_in_waitlist(self, user_id: int) -> bool:
+        """Check if a user is joined to this table proposition but only in the waitlist (the table was already full)."""
+        return any(player.user_id == user_id for player in self.waitlist_players)
+
+    def get_waitlist_position(self, user_id: int) -> int | None:
+        """Return the 1-based position of the user in the waitlist, None if the user is not in the waitlist."""
+        for position, player in enumerate(self.waitlist_players, start=1):
+            if player.user_id == user_id:
+                return position
+        return None
 
     def get_notes_preview(self, n_chars=20):
         return _str_preview(self.notes, n_chars)
@@ -393,8 +408,27 @@ class TableProposition(object):
     # PROPERTIES
 
     @property
+    def seated_players(self) -> list[JoinedPlayerOrProposer]:
+        """The first max_players joined players (by join timestamp): the ones actually playing at the table."""
+        return self.joined_players[:max(self.max_players or 0, 0)]
+
+    @property
+    def waitlist_players(self) -> list[JoinedPlayerOrProposer]:
+        """The joined players after the first max_players (by join timestamp): the ones waiting for a free seat."""
+        return self.joined_players[max(self.max_players or 0, 0):]
+
+    @property
     def joined_count(self):
-        return len(self.joined_players)
+        """Number of seated players: it never exceeds max_players (players beyond it are counted in waitlist_count)."""
+        return len(self.seated_players)
+
+    @property
+    def waitlist_count(self):
+        return len(self.waitlist_players)
+
+    @property
+    def is_full(self) -> bool:
+        return self.joined_count >= self.max_players
 
     @property
     def event_id(self) -> int | None:
@@ -563,13 +597,14 @@ class StreamlitTablePropositions(list[TableProposition]):
                 lambda x: 'Morning' if x.hour < 12 else 'Afternoon' if x.hour < 18 else 'Evening')
 
         if add_status:
-            df['status'] = df.apply(lambda x: 'Full' if x['joined_count'] == x['max_players'] else 'Available', axis=1)
+            df['status'] = df.apply(lambda x: 'Full' if x['joined_count'] >= x['max_players'] else 'Available', axis=1)
 
         if add_bgg_url:
             df['bgg'] = df['bgg_game_id'].apply(get_bgg_url)
 
         if add_players_fraction:
-            df['players'] = df['joined_count'].astype(str) + "/" + df['max_players'].astype(str)
+            df['players'] = df['joined_count'].astype(str) + "/" + df['max_players'].astype(str) + df['waitlist_count'].apply(
+                lambda x: f" (+{x} waiting)" if x else "")
 
         if add_joined:
             if username:

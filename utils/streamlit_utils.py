@@ -67,6 +67,19 @@ BOUNCE_SIDEBAR_ICON = r"""
     </style>
 """
 
+# Players joined after the table was full (waitlist) are rendered inside containers whose key starts with this prefix:
+# Streamlit adds the "st-key-<key>" CSS class to keyed containers, used by WAITLIST_PLAYER_CSS to gray them out
+WAITLIST_PLAYER_KEY_PREFIX = "waitlist_player_"
+WAITLIST_PLAYER_CSS = f"""
+    <style>
+    div[class*="st-key-{WAITLIST_PLAYER_KEY_PREFIX}"] {{
+        background-color: rgba(128, 128, 128, 0.18);
+        border-radius: 0.5rem;
+        padding: 0.25rem 0.5rem;
+    }}
+    </style>
+"""
+
 SPACE_BETWEEN_VERTICAL_COMPONENTS: Literal["xxsmall", "xsmall", "small", "medium", "large", "xlarge", "xxlarge"] = "xsmall"
 
 
@@ -299,19 +312,40 @@ def can_current_user_delete_and_edit(proposed_by):
     else:
         return False
 
+def _get_global_table_proposition(table_id) -> TableProposition | None:
+    """Return the table proposition with the given id from the (unfiltered) propositions in session state, if any."""
+    for table_proposition in st.session_state.get("global_propositions") or []:
+        if int(table_proposition.table_id) == int(table_id):
+            return table_proposition
+    return None
+
 def join_callback(table_id, joining_username, joining_user_id):
     try:
         sql_manager.join_table(int(table_id), int(joining_user_id))
         StreamlitTablePropositions.refresh_table_propositions("Join", table_id=table_id)
-        st.toast(f"✅ Joined Table {table_id} as {joining_username}!")
+        # joins beyond max players are allowed: the player is put in the waitlist (ordered by join timestamp)
+        table_proposition = _get_global_table_proposition(table_id)
+        if table_proposition and table_proposition.is_in_waitlist(int(joining_user_id)):
+            st.toast(f"⏳ Table {table_id} is full: {joining_username} joined the waitlist "
+                     f"(position #{table_proposition.get_waitlist_position(int(joining_user_id))})")
+        else:
+            st.toast(f"✅ Joined Table {table_id} as {joining_username}!")
     except AttributeError as e :
         st.toast(f"🚫 {e}")
         StreamlitTablePropositions.refresh_table_propositions(reason="Error joining")
 
 def leave_callback(table_id, leaving_username, leaving_user_id):
+    # if a seated player leaves, the first player in the waitlist automatically takes the free seat
+    table_proposition = _get_global_table_proposition(table_id)
+    promoted_player = None
+    if table_proposition and table_proposition.waitlist_players \
+            and any(player.user_id == int(leaving_user_id) for player in table_proposition.seated_players):
+        promoted_player = table_proposition.waitlist_players[0]
     sql_manager.leave_table(int(table_id), int(leaving_user_id))
     StreamlitTablePropositions.refresh_table_propositions("Leave", leaving_user=f"{leaving_username}({leaving_user_id})", table_id=table_id)
     st.toast(f"⛔ {leaving_username} left Table {table_id}")
+    if promoted_player:
+        st.toast(f"🎉 {promoted_player.username} moved from the waitlist to Table {table_id}")
 
 def delete_callback(table_id):
     sql_manager.delete_proposition(int(table_id))
