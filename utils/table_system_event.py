@@ -147,7 +147,7 @@ def display_event_card(event: dict|pd.Series):
         #       | Time Slots
         #       | Description
         # Edit  +  Delete
-        with st.container(border=False, horizontal=True, gap="xsmall", width="content", height="stretch"):
+        with st.container(border=False, horizontal=True, gap="xsmall", width="content", height="stretch", wrap=False):
             #       | Title
             #       | Date & Time
             # Image | Created by
@@ -166,9 +166,8 @@ def display_event_card(event: dict|pd.Series):
                     st.markdown(f"**(ID: {event['id']}) [{event['title']}]({event['event_page_link']})**")
                 else:
                     st.write(f"**(ID: {event['id']}) {event['title']}**")
-                with st.container(horizontal=True, gap="xxsmall"):
-                    st.badge(f"📅 {event['start_date']}" if event['start_date'] == event['end_date'] else f"📅 {event['start_date']} → {event['end_date']}", color="blue")
-                    st.badge(f"⌚ {event['start_time'].strftime('%H:%M')} - {event['end_time'].strftime('%H:%M')}", color="violet")
+                st.badge(f"📅 {event['start_date']}" if event['start_date'] == event['end_date'] else f"📅 {event['start_date']} → {event['end_date']}", color="blue")
+                st.badge(f"⌚ {event['start_time'].strftime('%H:%M')} - {event['end_time'].strftime('%H:%M')}", color="violet")
                 st.write(f"🧒🏻 {event['created_by_username']}")
                 # st.write(f"🗄️ {' - '.join(event['time_slots']) if event['time_slots'] else 'No time slots specified'}")
                 with st.container(horizontal=True, gap="xxsmall"):
