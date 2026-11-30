@@ -4,6 +4,7 @@ import json
 import os
 import pandas as pd
 import streamlit as st
+from datetime import timedelta
 
 from utils.table_system_logging import logging
 
@@ -238,6 +239,26 @@ class SQLManager(object):
                         users_failed INTEGER,
                         error TEXT
                     )''')
+
+        # Create events table to store calendar events
+        c.execute('''CREATE TABLE IF NOT EXISTS events (
+                        id SERIAL PRIMARY KEY,
+                        title TEXT NOT NULL,
+                        description TEXT,
+                        start_date DATE NOT NULL,
+                        start_time TIME,
+                        end_date DATE NOT NULL,
+                        end_time TIME,
+                        location_id INTEGER REFERENCES locations(id) ON DELETE SET NULL,
+                        created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                        telegram_sent BOOLEAN DEFAULT FALSE,
+                        telegram_message_id INTEGER,
+                        creation_timestamp_tz timestamptz NULL DEFAULT now(),
+                        time_slots TEXT[] DEFAULT '{}',
+                        event_page_link TEXT,
+                        event_image_link TEXT
+                    )''')
+
 
         conn.commit()
         c.close()
@@ -853,3 +874,211 @@ class SQLManager(object):
         if return_as_df:
             result = pd.DataFrame(result, columns=columns)
         return result
+
+    # EVENTS
+    def create_event(
+            self,
+            title,
+            description,
+            start_date,
+            start_time,
+            end_date,
+            end_time,
+            location_id,
+            created_by_user_id,
+            telegram_sent=False,
+            telegram_message_id=None,
+            time_slots=None,
+            event_page_link=None,
+            event_image_link=None
+    ):
+        conn = self.get_db_connection()
+        c = conn.cursor()
+        c.execute('''
+                INSERT INTO events (
+                    title,
+                    description,
+                    start_date,
+                    start_time,
+                    end_date,
+                    end_time,
+                    location_id,
+                    created_by_user_id,
+                    telegram_sent,
+                    telegram_message_id,
+                    time_slots,
+                    event_page_link,
+                    event_image_link
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
+            ''', (
+                title,
+                description,
+                start_date.strftime('%Y-%m-%d') if hasattr(start_date, 'strftime') else start_date,
+                start_time.strftime('%H:%M:%S') if hasattr(start_time, 'strftime') else start_time,
+                end_date.strftime('%Y-%m-%d') if hasattr(end_date, 'strftime') else end_date,
+                end_time.strftime('%H:%M:%S') if hasattr(end_time, 'strftime') else end_time,
+                location_id,
+                created_by_user_id,
+                telegram_sent,
+                telegram_message_id,
+                time_slots if time_slots is not None else [],
+                event_page_link,
+                event_image_link
+            )
+        )
+        conn.commit()
+        last_row_id = c.fetchone()[0]
+        c.close()
+        conn.close()
+        return last_row_id
+
+    def get_upcoming_events(self, days_ahead=360, explode_days=False, only_default_location: bool = False, as_df: bool = False) -> list[dict] | pd.DataFrame:
+        conn = self.get_db_connection()
+        c = conn.cursor()
+        c.execute(f'''
+            SELECT
+                e.id,
+                e.title,
+                e.description,
+                e.start_date,
+                e.start_time,
+                e.end_date,
+                e.end_time,
+                e.location_id,
+                loc.alias as location_alias,
+                e.created_by_user_id,
+                u.username as created_by_username,
+                e.telegram_sent,
+                e.telegram_message_id,
+                e.time_slots,
+                e.event_page_link,
+                e.event_image_link
+            FROM events e
+                LEFT JOIN locations loc ON loc.id = e.location_id
+                LEFT JOIN users u ON u.id = e.created_by_user_id
+            WHERE 
+                e.end_date >= current_date
+                AND e.start_date <= current_date + INTERVAL '%s day'
+                { 'AND loc.is_default = TRUE' if only_default_location else '' }
+            ORDER BY e.start_date, e.start_time
+        ''', (days_ahead,))
+        events = c.fetchall()
+        c.close()
+        conn.close()
+        events_dicts = []
+        for event in events:
+            events_dicts.append({
+                "id": event[0],
+                "title": event[1],
+                "description": event[2],
+                "start_date": event[3],
+                "start_time": event[4],
+                "end_date": event[5],
+                "end_time": event[6],
+                "location_id": event[7],
+                "location_alias": event[8],
+                "created_by_user_id": event[9],
+                "created_by_username": event[10],
+                "telegram_sent": event[11],
+                "telegram_message_id": event[12],
+                "time_slots": event[13],
+                "event_page_link": event[14],
+                "event_image_link": event[15]
+            })
+        if explode_days:
+            exploded_events = []
+            for event in events_dicts:
+                start_date = event["start_date"]
+                end_date = event["end_date"]
+                current_date = start_date
+                while current_date <= end_date:
+                    new_event = event.copy()
+                    new_event["date"] = current_date
+                    exploded_events.append(new_event)
+                    current_date += timedelta(days=1)
+            if as_df:
+                return pd.DataFrame(exploded_events) if exploded_events else pd.DataFrame()
+            else:
+                return exploded_events
+        if as_df:
+            return pd.DataFrame(events_dicts) if events_dicts else pd.DataFrame()
+        else:
+            return events_dicts
+
+    def update_event(
+            self,
+            event_id,
+            title,
+            description,
+            start_date,
+            start_time,
+            end_date,
+            end_time,
+            location_id,
+            telegram_sent=False,
+            telegram_message_id=None,
+            time_slots=None,
+            event_page_link=None,
+            event_image_link=None):
+        conn = self.get_db_connection()
+        c = conn.cursor()
+        c.execute('''
+                UPDATE events
+                SET title = %s,
+                    description = %s,
+                    start_date = %s,
+                    start_time = %s,
+                    end_date = %s,
+                    end_time = %s,
+                    location_id = %s,
+                    telegram_sent = %s,
+                    telegram_message_id = %s,
+                    time_slots = %s,
+                    event_page_link = %s,
+                    event_image_link = %s
+                WHERE id = %s
+            ''', (
+                title,
+                description,
+                start_date,
+                start_time,
+                end_date,
+                end_time,
+                location_id,
+                telegram_sent,
+                telegram_message_id,
+                time_slots,
+                event_page_link,
+                event_image_link,
+                event_id
+            )
+        )
+        conn.commit()
+        c.close()
+        conn.close()
+
+    def delete_event(self, event_id):
+        conn = self.get_db_connection()
+        c = conn.cursor()
+        c.execute('''
+                DELETE FROM events
+                WHERE id = %s
+            ''', (event_id,)
+        )
+        conn.commit()
+        c.close()
+        conn.close()
+
+    def update_event_telegram(self, event_id, telegram_sent: bool, telegram_message_id: int):
+        conn = self.get_db_connection()
+        c = conn.cursor()
+        c.execute('''
+                UPDATE events
+                SET telegram_sent = %s,
+                    telegram_message_id = %s
+                WHERE id = %s
+            ''', (telegram_sent, telegram_message_id, event_id)
+        )
+        conn.commit()
+        c.close()
+        conn.close()

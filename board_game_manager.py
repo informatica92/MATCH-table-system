@@ -60,7 +60,8 @@ other_pages = [
     st.Page(stu.CREATE_PAGE, icon="➕"),
     st.Page(stu.MAP_PAGE, icon="🗺️"),
     st.Page(stu.OWNED_GAMES_PAGE, icon="🎲", title="Owned Games", url_path="ownedgames", visibility="visible" if stu.str_to_bool(os.getenv('BGG_COLLECTION_SYNC_ENABLED')) else "hidden"),
-    st.Page(stu.USER_PAGE, icon="👦🏻")
+    st.Page(stu.USER_PAGE, icon="👦🏻"),
+    st.Page(stu.EVENTS_PAGE, icon="📅", title="Events", url_path="events"),
 ]
 pages_dict["Other"] = other_pages
 
