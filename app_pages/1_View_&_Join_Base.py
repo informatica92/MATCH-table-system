@@ -133,10 +133,15 @@ def dialog_delete_table_proposition(table_proposition: TableProposition):
         st.write(f"**{table_proposition.game_name}**")
 
         if table_proposition.joined_count:
-            joined_players_markdown = '\n\t - '  + '\n\t - '.join(table_proposition.get_joined_players_usernames())
+            joined_players_markdown = '\n\t - '  + '\n\t - '.join(player.username for player in table_proposition.seated_players)
+            waitlist_markdown = ""
+            if table_proposition.waitlist_count:
+                waitlist_markdown = (f"- with {table_proposition.waitlist_count} player(s) in waitlist: "
+                                     + '\n\t - ' + '\n\t - '.join(player.username for player in table_proposition.waitlist_players) + "\n ")
             st.write(f"Details:\n "
                      f"- proposed by **{table_proposition.proposed_by.username}**\n "
-                     f"- with {table_proposition.joined_count} player(s): {joined_players_markdown}\n ")
+                     f"- with {table_proposition.joined_count} player(s): {joined_players_markdown}\n "
+                     f"{waitlist_markdown}")
         else:
             st.write(f"Details:\n "
                      f"- proposed by **{table_proposition.proposed_by.username}**\n "
@@ -146,6 +151,24 @@ def dialog_delete_table_proposition(table_proposition: TableProposition):
         if submitted:
             stu.delete_callback(table_proposition.table_id)
             st.rerun()
+
+def display_joined_player(section_name, table_proposition: TableProposition, joined_player_obj, in_waitlist=False):
+    """Show a joined player (user info expander + leave button). Waitlist players get a gray background (see WAITLIST_PLAYER_CSS)."""
+    if joined_player_obj.username is None:
+        return
+    key_prefix = stu.WAITLIST_PLAYER_KEY_PREFIX if in_waitlist else "joined_player_"
+    container_key = f"{key_prefix}{table_proposition.table_id}_{joined_player_obj.user_id}_{section_name}"
+    with st.container(horizontal=True, vertical_alignment="center", key=container_key):  # NEW in Streamlit 1.48.0
+        stu.create_user_info(user=joined_player_obj, table_id=table_proposition.table_id)
+        # LEAVE
+        st.button(
+            "Leave",
+            key=f"leave_{table_proposition.table_id}_{joined_player_obj.username}_{section_name}",
+            on_click=stu.leave_callback, args=[table_proposition.table_id, joined_player_obj.username, joined_player_obj.user_id],
+            disabled=not stu.can_current_user_leave(joined_player_obj.username, table_proposition.proposed_by.username),
+            help="Only the table owner or the player himself can leave a table.",
+            icon="⛔"
+        )
 
 def display_table_proposition(section_name, table_proposition: TableProposition):
     # Check if the BGG game ID is valid and set the BGG URL
@@ -188,44 +211,47 @@ def display_table_proposition(section_name, table_proposition: TableProposition)
             with st.expander(f"📒 **Notes**: {table_proposition.get_notes_preview()}"):
                 st.write(table_proposition.notes)
 
-    with col3:  # players joined
+    with col3:  # players joined (seated) + waitlist
         with st.container(horizontal=False, gap=stu.SPACE_BETWEEN_VERTICAL_COMPONENTS):
-            is_full = table_proposition.joined_count >= table_proposition.max_players
+            is_full = table_proposition.is_full
             st.write(f":{'red' if is_full else 'green'}[**Joined Players ({table_proposition.joined_count}/{table_proposition.max_players}):**]")
-            for joined_player_obj in table_proposition.joined_players or []:
-                if joined_player_obj.username is not None:
-                    with st.container(horizontal=True, vertical_alignment="center"):  # NEW in Streamlit 1.48.0
-                        stu.create_user_info(user=joined_player_obj, table_id=table_proposition.table_id)
-                        # LEAVE
-                        st.button(
-                            "Leave",
-                            key=f"leave_{table_proposition.table_id}_{joined_player_obj.username}_{section_name}",
-                            on_click=stu.leave_callback, args=[table_proposition.table_id, joined_player_obj.username, joined_player_obj.user_id],
-                            disabled=not stu.can_current_user_leave(joined_player_obj.username, table_proposition.proposed_by.username),
-                            help="Only the table owner or the player himself can leave a table.",
-                            icon="⛔"
-                        )
+            for joined_player_obj in table_proposition.seated_players:
+                display_joined_player(section_name, table_proposition, joined_player_obj)
+            # WAITLIST: players joined after the table was full, shown only if any (collapsed by default)
+            if table_proposition.waitlist_count:
+                with st.expander(f"⏳ **Waitlist** ({table_proposition.waitlist_count})", expanded=False):
+                    stu.st_write("ℹ️ Players who joined after the table was full", color="gray", size=12)
+                    with st.container(horizontal=False, gap=stu.SPACE_BETWEEN_VERTICAL_COMPONENTS):
+                        for joined_player_obj in table_proposition.waitlist_players:
+                            display_joined_player(section_name, table_proposition, joined_player_obj, in_waitlist=True)
 
     # Create four columns for action buttons
     with st.container(horizontal=True, vertical_alignment="center"):
-        # JOIN
-        if not is_full:
-            if st.session_state['username']:
-                st.button(
-                    # JOIN
-                    f"✅ Join Table {table_proposition.table_id}" if not table_proposition.joined(st.session_state.user.user_id) else "✅ *Already joined*",
-                    key=f"join_{table_proposition.table_id}_{section_name}",
-                    width='stretch',
-                    disabled=table_proposition.joined(st.session_state.user.user_id),
-                    on_click=stu.join_callback, args=[table_proposition.table_id, st.session_state['username'], st.session_state.user.user_id]
-                )
+        # JOIN (or join the waitlist, if the table is full)
+        if st.session_state['username']:
+            current_user_id = st.session_state.user.user_id
+            if table_proposition.is_in_waitlist(current_user_id):
+                join_label = f"⏳ *In waitlist (#{table_proposition.get_waitlist_position(current_user_id)})*"
+            elif table_proposition.joined(current_user_id):
+                join_label = "✅ *Already joined*"
+            elif is_full:
+                join_label = f"⏳ Join Table {table_proposition.table_id} waitlist"
             else:
-                if st.session_state.user.is_logged_in():
-                    st.warning("Set a username to join a table.")
-                else:
-                    st.warning("**Log in** to join a table.")
+                join_label = f"✅ Join Table {table_proposition.table_id}"
+            st.button(
+                join_label,
+                key=f"join_{table_proposition.table_id}_{section_name}",
+                width='stretch',
+                disabled=table_proposition.joined(current_user_id),
+                help=f"Table {table_proposition.table_id} is full: you will be added to the waitlist and you will automatically "
+                     f"take the place of the first seated player that leaves the table." if is_full else None,
+                on_click=stu.join_callback, args=[table_proposition.table_id, st.session_state['username'], current_user_id]
+            )
         else:
-            st.warning(f"🟧 Table {table_proposition.table_id} is full", )
+            if st.session_state.user.is_logged_in():
+                st.warning("Set a username to join a table.")
+            else:
+                st.warning("**Log in** to join a table.")
         # DELETE
         if st.button(
             "⛔ Delete",
@@ -288,7 +314,8 @@ def dataframe_table_propositions():
         "time": st.column_config.TimeColumn("Time", format='HH:mm'),
         "duration": st.column_config.NumberColumn("Duration", format="%dmin", width="small"),
         "players": st.column_config.TextColumn("Players"),
-        "joined_players": st.column_config.ListColumn("Joined Players"),
+        "seated_players": st.column_config.ListColumn("Joined Players"),
+        "waitlist_players": st.column_config.ListColumn("Waitlist"),
         "game_name": st.column_config.TextColumn("Name"),
         "proposed_by_username": st.column_config.TextColumn("Proposed By"),
         "joined": st.column_config.CheckboxColumn("Joined", width="small"),
@@ -296,7 +323,7 @@ def dataframe_table_propositions():
         "event_title": st.column_config.TextColumn("Event"),
     }
     # 'table_id', 'image', 'time', 'game_name', 'duration', 'date', 'players', 'joined_players', 'proposed_by_username', 'joined', 'bgg'
-    columns_order =  ['table_id', 'image_url', 'date', 'time', 'game_name', 'duration', 'players', 'proposed_by_username', 'joined', 'location_alias', 'event_title', 'bgg', 'joined_players']
+    columns_order =  ['table_id', 'image_url', 'date', 'time', 'game_name', 'duration', 'players', 'proposed_by_username', 'joined', 'location_alias', 'event_title', 'bgg', 'seated_players', 'waitlist_players']
     selected_data = st.dataframe(df, hide_index=True, width='stretch', column_config=column_config, column_order=columns_order, on_select="rerun", selection_mode="single-row", row_height=50)
 
     st.subheader("Selected item")
@@ -312,6 +339,9 @@ def dataframe_table_propositions():
         st.info("Select an item above to see details here")
 
 def create_view_and_join_page():
+
+    # gray background for the players in the waitlist (see display_joined_player)
+    st.html(stu.WAITLIST_PLAYER_CSS)
 
     # redirect to "User" page if username is not set
     stu.redirect_to_user_page_if_username_not_set()
