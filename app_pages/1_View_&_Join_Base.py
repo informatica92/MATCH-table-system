@@ -220,6 +220,7 @@ def display_table_proposition(section_name, table_proposition: TableProposition)
             # WAITLIST: players joined after the table was full, shown only if any (collapsed by default)
             if table_proposition.waitlist_count:
                 with st.expander(f"⏳ **Waitlist** ({table_proposition.waitlist_count})", expanded=False):
+                    stu.st_write("ℹ️ Players who joined after the table was full", color="gray", size=12)
                     with st.container(horizontal=False, gap=stu.SPACE_BETWEEN_VERTICAL_COMPONENTS):
                         for joined_player_obj in table_proposition.waitlist_players:
                             display_joined_player(section_name, table_proposition, joined_player_obj, in_waitlist=True)
@@ -313,7 +314,8 @@ def dataframe_table_propositions():
         "time": st.column_config.TimeColumn("Time", format='HH:mm'),
         "duration": st.column_config.NumberColumn("Duration", format="%dmin", width="small"),
         "players": st.column_config.TextColumn("Players"),
-        "joined_players": st.column_config.ListColumn("Joined Players"),
+        "seated_players": st.column_config.ListColumn("Joined Players"),
+        "waitlist_players": st.column_config.ListColumn("Waitlist"),
         "game_name": st.column_config.TextColumn("Name"),
         "proposed_by_username": st.column_config.TextColumn("Proposed By"),
         "joined": st.column_config.CheckboxColumn("Joined", width="small"),
@@ -321,7 +323,7 @@ def dataframe_table_propositions():
         "event_title": st.column_config.TextColumn("Event"),
     }
     # 'table_id', 'image', 'time', 'game_name', 'duration', 'date', 'players', 'joined_players', 'proposed_by_username', 'joined', 'bgg'
-    columns_order =  ['table_id', 'image_url', 'date', 'time', 'game_name', 'duration', 'players', 'proposed_by_username', 'joined', 'location_alias', 'event_title', 'bgg', 'joined_players']
+    columns_order =  ['table_id', 'image_url', 'date', 'time', 'game_name', 'duration', 'players', 'proposed_by_username', 'joined', 'location_alias', 'event_title', 'bgg', 'seated_players', 'waitlist_players']
     selected_data = st.dataframe(df, hide_index=True, width='stretch', column_config=column_config, column_order=columns_order, on_select="rerun", selection_mode="single-row", row_height=50)
 
     st.subheader("Selected item")

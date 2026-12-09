@@ -335,17 +335,9 @@ def join_callback(table_id, joining_username, joining_user_id):
         StreamlitTablePropositions.refresh_table_propositions(reason="Error joining")
 
 def leave_callback(table_id, leaving_username, leaving_user_id):
-    # if a seated player leaves, the first player in the waitlist automatically takes the free seat
-    table_proposition = _get_global_table_proposition(table_id)
-    promoted_player = None
-    if table_proposition and table_proposition.waitlist_players \
-            and any(player.user_id == int(leaving_user_id) for player in table_proposition.seated_players):
-        promoted_player = table_proposition.waitlist_players[0]
     sql_manager.leave_table(int(table_id), int(leaving_user_id))
     StreamlitTablePropositions.refresh_table_propositions("Leave", leaving_user=f"{leaving_username}({leaving_user_id})", table_id=table_id)
     st.toast(f"⛔ {leaving_username} left Table {table_id}")
-    if promoted_player:
-        st.toast(f"🎉 {promoted_player.username} moved from the waitlist to Table {table_id}")
 
 def delete_callback(table_id):
     sql_manager.delete_proposition(int(table_id))

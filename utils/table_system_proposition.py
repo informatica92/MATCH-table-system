@@ -605,6 +605,9 @@ class StreamlitTablePropositions(list[TableProposition]):
         if add_players_fraction:
             df['players'] = df['joined_count'].astype(str) + "/" + df['max_players'].astype(str) + df['waitlist_count'].apply(
                 lambda x: f" (+{x} waiting)" if x else "")
+            # display-only columns: 'joined_players' keeps ALL the registered players (needed by TableProposition.from_dict)
+            df['seated_players'] = df.apply(lambda x: list(x['joined_players'])[:int(x['joined_count'])], axis=1)
+            df['waitlist_players'] = df.apply(lambda x: list(x['joined_players'])[int(x['joined_count']):], axis=1)
 
         if add_joined:
             if username:
@@ -615,11 +618,12 @@ class StreamlitTablePropositions(list[TableProposition]):
 
         return df.sort_values(["date", "time"])
 
-    def get_joined_tables(self, user_id: int | None = None) -> list[TableProposition]:
+    def get_joined_tables(self, user_id: int | None = None, seated_only: bool = False) -> list[TableProposition]:
         """
         Returns the table propositions joined by the user with the given user_id. If user_id is None, returns the tables joined by the current user in st.session_state.
         Args:
             user_id: the user_id, if None the user_id of the current user in st.session_state will be used
+            seated_only: if True, the tables where the user is only in the waitlist are excluded
 
         Returns:
 
@@ -627,7 +631,7 @@ class StreamlitTablePropositions(list[TableProposition]):
         if not user_id:
             user_id = st.session_state.user.user_id
 
-        return [p for p in self if p.joined(user_id)]
+        return [p for p in self if p.joined(user_id) and not (seated_only and p.is_in_waitlist(user_id))]
 
     def get_booked_play_time(self, user_id: int | None = None) -> int:
         """
@@ -636,7 +640,8 @@ class StreamlitTablePropositions(list[TableProposition]):
         Args:
             user_id: the user_id, if None the user_id of the current user in st.session_state will be used
         """
-        joined_tables = self.get_joined_tables(user_id)
+        # waitlisted tables are not (yet) booked: only the tables where the user is seated count
+        joined_tables = self.get_joined_tables(user_id, seated_only=True)
         booked_play_time = sum([t.duration for t in joined_tables])
         return booked_play_time
 
@@ -656,6 +661,6 @@ class StreamlitTablePropositions(list[TableProposition]):
 
     def get_distinct_num_players(self) -> int:
         """
-        Returns the number of distinct players who have joined the current list of tables.
+        Returns the number of distinct players who have joined (seated, waitlist excluded) the current list of tables.
         """
-        return len(set(player.user_id for table in self for player in table.joined_players))
+        return len(set(player.user_id for table in self for player in table.seated_players))
