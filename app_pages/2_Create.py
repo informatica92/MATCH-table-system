@@ -52,7 +52,7 @@ if st.session_state.user.is_admin:
             format_func=lambda x: x["value"]
         )
 
-events = {e["id"]: e for e in get_upcoming_events()}
+events = {e["id"]: e for e in sorted(get_upcoming_events(), key=lambda evt: (evt["location_id"], evt["start_date"]))}
 with st.container(border=True, horizontal=False, gap="xxsmall"):
     use_event = st.toggle("🎪 Use an event", key="use_events_dates", value=bool(events), disabled=not events)
     if not events:
@@ -68,6 +68,7 @@ with st.container(border=True, horizontal=False, gap="xxsmall"):
         "<b>date</b>, <b>location</b> and available <b>time slots</b>. You can change or remove the event later, using '🖋️Edit'.",
         color="gray"
     )
+    stu.st_write("NB: Events are <b>sorted by location first</b>, then by date: <b>default location events are listed first.</b>", color="gray")
 
 with st.form(key="create_new_proposition_form", border=True):
 

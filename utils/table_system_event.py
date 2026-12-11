@@ -141,41 +141,43 @@ def delete_event_dialog(event_to_delete: dict|pd.Series):
 
 def display_event_card(event: dict|pd.Series):
     with st.container(border=True, horizontal=False, gap="xxsmall", width="content", height="stretch"):
-        #       | Title
+        # Title
         #       | Date & Time
         # Image | Created by
         #       | Time Slots
-        #       | Description
+        # Description
         # Edit  +  Delete
+
+        # Title
+        with st.container(horizontal=True, horizontal_alignment="center", width="stretch", border=False):
+            if event['event_page_link']:
+                st.markdown(f"**(ID: {event['id']}) [{event['title']}]({event['event_page_link']})**")
+            else:
+                st.write(f"**(ID: {event['id']}) {event['title']}**")
+        st.space(size="xxsmall")  # spacer
         with st.container(border=False, horizontal=True, gap="small", width="content", height="stretch", wrap=False):
-            #       | Title
             #       | Date & Time
             # Image | Created by
             #       | Time Slots
-            #       | Description
             if event['event_image_link']:
                 # Image
                 st.image(event['event_image_link'], width=100)
             with st.container(border=False, horizontal=False, gap="xxsmall"):
-                # Title
                 # Date & Time
                 # Created by
                 # Time Slots
                 # Description
-                if event['event_page_link']:
-                    st.markdown(f"**(ID: {event['id']}) [{event['title']}]({event['event_page_link']})**")
-                else:
-                    st.write(f"**(ID: {event['id']}) {event['title']}**")
                 st.badge(f"📅 {event['start_date']}" if event['start_date'] == event['end_date'] else f"📅 {event['start_date']} → {event['end_date']}", color="blue")
                 st.badge(f"⌚ {event['start_time'].strftime('%H:%M')} - {event['end_time'].strftime('%H:%M')}", color="violet")
                 st.write(f"🧒🏻 {event['created_by_username']}")
                 # st.write(f"🗄️ {' - '.join(event['time_slots']) if event['time_slots'] else 'No time slots specified'}")
-                with st.container(horizontal=True, gap="xxsmall"):
+                with st.container(horizontal=True, gap="xxsmall", wrap=False):
                     st.write("🗄️")
                     st.write("<br>".join(event['time_slots']) if event['time_slots'] else 'No time slots specified', unsafe_allow_html=True)
-                if event['description']:
-                    st.write(event['description'])
-        with st.container(border=False, horizontal=True, gap="xxsmall"):
+        # Description
+        if event['description']:
+            st.write(event['description'])
+        with st.container(border=False, horizontal=True, gap="xxsmall", wrap=False):
             # Edit  +  Delete
             if st.button(":material/edit: Edit", key=f"edit_event_{event['id']}", disabled=not st.session_state.user.is_admin, width="stretch"):
                 edit_event_dialog(event)
