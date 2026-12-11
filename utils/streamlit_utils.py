@@ -451,8 +451,18 @@ def add_donation_button(label='Support me on Ko-fi', color='#29abe0'):
         """
         st.iframe(script)
 
-def create_user_info(user: JoinedPlayerOrProposer, table_id, label=None, icon=None):
-    expander = st.expander(f"{icon or ''}{label or ''}{user.username}", on_change="rerun", key=f"{table_id}_{user.user_id}_{label or ''}_expander")
+def create_user_info(user: JoinedPlayerOrProposer, table_id, label=None, icon=None, popover: bool = False, type: None | str = None):
+    if not type:
+        if popover:
+            # st.popover
+            type = "secondary"
+        else:
+            # st.expander
+            type = "default"
+    if popover:
+        expander = st.popover(f"{icon or ''}{label or ''}{user.username}", on_change="rerun", key=f"{table_id}_{user.user_id}_{label or ''}_expander", type=type, width="stretch")
+    else:
+        expander = st.expander(f"{icon or ''}{label or ''}{user.username}", on_change="rerun", key=f"{table_id}_{user.user_id}_{label or ''}_expander", type=type, width="stretch")
     if expander.open:
         with expander:
             with st.container(gap="xxsmall"):

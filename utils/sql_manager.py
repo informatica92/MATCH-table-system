@@ -925,6 +925,7 @@ class SQLManager(object):
                 loc.alias as location_alias,
                 e.created_by_user_id,
                 u.username as created_by_username,
+                u.email as created_by_email,
                 e.telegram_sent,
                 e.telegram_message_id,
                 e.time_slots,
@@ -956,11 +957,12 @@ class SQLManager(object):
                 "location_alias": event[8],
                 "created_by_user_id": event[9],
                 "created_by_username": event[10],
-                "telegram_sent": event[11],
-                "telegram_message_id": event[12],
-                "time_slots": event[13],
-                "event_page_link": event[14],
-                "event_image_link": event[15]
+                "created_by_email": event[11],
+                "telegram_sent": event[12],
+                "telegram_message_id": event[13],
+                "time_slots": event[14],
+                "event_page_link": event[15],
+                "event_image_link": event[16]
             })
         if explode_days:
             exploded_events = []

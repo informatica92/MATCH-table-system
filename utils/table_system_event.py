@@ -5,7 +5,7 @@ import time
 from typing import Any
 
 from utils.sql_manager import SQLManager
-from utils.table_system_proposition import StreamlitTablePropositions, TableProposition
+from utils.table_system_proposition import StreamlitTablePropositions, TableProposition, JoinedPlayerOrProposer
 
 sql_manager = SQLManager()
 
@@ -169,19 +169,29 @@ def display_event_card(event: dict|pd.Series):
                 # Description
                 st.badge(f"📅 {event['start_date']}" if event['start_date'] == event['end_date'] else f"📅 {event['start_date']} → {event['end_date']}", color="blue")
                 st.badge(f"⌚ {event['start_time'].strftime('%H:%M')} - {event['end_time'].strftime('%H:%M')}", color="violet")
-                st.write(f"🧒🏻 {event['created_by_username']}")
+                # st.write(f"🧒🏻 {event['created_by_username']}")
+                user = JoinedPlayerOrProposer(
+                    user_id=event['created_by_user_id'],
+                    username=event['created_by_username'],
+                    email=event['created_by_email']
+                )
+                stu.create_user_info(user=user, table_id=event['id'], icon="🧔🏻", popover=True)
                 # st.write(f"🗄️ {' - '.join(event['time_slots']) if event['time_slots'] else 'No time slots specified'}")
-                with st.container(horizontal=True, gap="xxsmall", wrap=False):
-                    st.write("🗄️")
-                    st.write("<br>".join(event['time_slots']) if event['time_slots'] else 'No time slots specified', unsafe_allow_html=True)
+                with st.popover("🗄️ Time Slots", width="stretch"):
+                    st.write(f"{' - '.join(event['time_slots']) if event['time_slots'] else 'No time slots specified'}")
+                # with st.container(horizontal=True, gap="xxsmall", wrap=False):
+                #     st.write("🗄️")
+                #     st.write("<br>".join(event['time_slots']) if event['time_slots'] else 'No time slots specified', unsafe_allow_html=True)
         # Description
         if event['description']:
-            st.write(event['description'])
+            with st.popover(f"📒 **Notes**: {event['description'][:20]}...", width="stretch"):
+                st.write(event['description'])
+        st.space(size="xxsmall")  # spacer to push buttons to the right
         with st.container(border=False, horizontal=True, gap="xxsmall", wrap=False):
             # Edit  +  Delete
             if st.button(":material/edit: Edit", key=f"edit_event_{event['id']}", disabled=not st.session_state.user.is_admin, width="stretch"):
                 edit_event_dialog(event)
-            if st.button(":material/delete: Delete", key=f"delete_event_{event['id']}", disabled=not st.session_state.user.is_admin, width="stretch"):
+            if st.button(":material/delete: Delete", key=f"delete_event_{event['id']}", disabled=not st.session_state.user.is_admin, width="stretch", type="primary"):
                 delete_event_dialog(event)
 
 def group_and_order_events(events_df: pd.DataFrame, group_by: str, order_by: str) -> list[tuple[Any, pd.DataFrame]]:
